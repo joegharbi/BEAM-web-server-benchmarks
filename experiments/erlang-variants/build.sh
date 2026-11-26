@@ -4,12 +4,14 @@
 #   lt-java-loop        the plain Java event loop (java-loop/)
 #   lt-netty            the framework's st-java-netty server with netty/Server.java (adds WORKERS)
 #   lt-cowboy           the framework's st-erlang-cowboy server with cowboy/simple_cowboy_app.erl (adds the limits)
+#   lt-spring           Spring Boot as it comes (spring/), the general-purpose Java framework
 # and then every line of variants.list: an image that only adds settings (ENV) to one of these.
 set -e
 cd "$(dirname "$0")"
 STATIC=../../benchmarks/static
 docker build -q -t lt-erlang-variants server
 docker build -q -t lt-java-loop java-loop
+docker build -q -t lt-spring spring
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp -r "$STATIC/java/netty/st-java-netty-4-2-19" "$tmp/netty"

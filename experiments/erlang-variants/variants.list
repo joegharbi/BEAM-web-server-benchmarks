@@ -28,3 +28,5 @@ lt-cowboy-open-nobw         lt-cowboy             COWBOY_REQUEST_TIMEOUT=infinit
 # One limit at a time, to see which one matters
 lt-cowboy-noidle-nobw       lt-cowboy             COWBOY_REQUEST_TIMEOUT=infinity NOBW
 lt-cowboy-nomax-nobw        lt-cowboy             COWBOY_MAX_KEEPALIVE=infinity NOBW
+# Spring Boot without its limit of 100 requests per connection (Tomcat's default), as the plain servers (which have none)
+lt-spring-open              lt-spring             SERVER_TOMCAT_MAXKEEPALIVEREQUESTS=-1
