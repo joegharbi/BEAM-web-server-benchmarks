@@ -122,6 +122,8 @@ def say(text):
 
 from plugins import loadgen  # noqa: E402
 import system_limits  # noqa: E402
+from plugins import client as client_location  # noqa: E402
+CLIENTS = client_location.available()
 
 LOADGENS = loadgen.available()          # name -> plugin class
 TOOLS = list(LOADGENS)                  # every load generator this script knows
@@ -498,17 +500,13 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
     counter = Recorder(server)
     counter.start()
     server0, proxy0, t0, m0 = server.cpu_s(), server.proxy_cpu_s(), time.time(), time.monotonic()
-    proc = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE if stdin_text else subprocess.DEVNULL,
-                            stdout=out, stderr=err, text=True, preexec_fn=pin_tool)
-    if stdin_text:
-        proc.stdin.write(stdin_text)
-        proc.stdin.close()
+    proc = client()                                   # where the tool runs (tools/plugins/client)
+    proc.start(cmd, env, out, err, stdin_text)
     counter.tool_pid = proc.pid
-    _, status, usage = os.wait4(proc.pid, 0)          # rusage of the tool process and all its threads
+    returncode, tool_cpu_s = proc.wait()
     wall, t1, server1, proxy1 = time.monotonic() - m0, time.time(), server.cpu_s(), server.proxy_cpu_s()
     counter.done.set()
     counter.join()
-    proc.returncode = os.waitstatus_to_exitcode(status)
     if meter:
         time.sleep(1.0)        # two more Scaphandre readings, so that its samples cover the run up to its end
         meter.stop()
@@ -518,10 +516,10 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
     row = {"tool": tool, "latency_corrected": gen.latency_corrected, "shape": shape if fixed_rate else None, "level": target if fixed_rate else None,
            "target_rate": (target if shape == "rate" else CONN_RATE if shape == "connections" else None) if fixed_rate else None,
            "target_seconds": seconds,
-           "connections": (target if shape in ("clients", "connections") else conns) if fixed_rate else None, "command": " ".join(cmd), "exit": proc.returncode,
+           "connections": (target if shape in ("clients", "connections") else conns) if fixed_rate else None, "command": " ".join(cmd), "exit": returncode, "client": proc.name,
            "deploy": server.deploy, "tool_cpus": sorted(TOOL_CPUS) if TOOL_CPUS else "all",
            "server_cpus": sorted(server.cpus) if server.cpus else "all", "wall_s": round(wall, 3),
-           "start_epoch": t0, "end_epoch": t1, "tool_cpu_s": round(usage.ru_utime + usage.ru_stime, 3),
+           "start_epoch": t0, "end_epoch": t1, "tool_cpu_s": round(tool_cpu_s, 3),
            "server_cpu_s": round(server1 - server0, 3)}
     if server.proxies:
         row["proxy_cpu_s"] = round(proxy1 - proxy0, 3)
@@ -561,7 +559,7 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
                                                    if a >= t0 + opening and e["server_cpus_used"] is not None), 3)
     except Exception as err:
         say(f"   no per-second series for this run: {err}")
-    if proc.returncode != 0:
+    if returncode != 0:
         row["error"] = open(raw + ".err").read().strip()[-500:]
         return row
     if parse is None:                                  # idle: no requests
@@ -595,6 +593,11 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
     if "tool_energy_j" in row and row["ok"]:
         row["tool_energy_per_1000_req_j"] = 1000 * row["tool_energy_j"] / row["ok"]
     return row
+
+
+def client():
+    """Where the load tool runs: a new client location plugin for one run (only "local" until step 5)."""
+    return CLIENTS["local"](TOOL_CPUS)
 
 
 def pin_tool():
@@ -647,11 +650,8 @@ def warm_up(tool, rate, seconds, conns, out):
     raw = os.path.join(out, ".warmup")
     cmd, env, stdout_file, stdin_text = load_generator(tool).command("rate", rate, seconds, conns, raw)
     with open(stdout_file or os.devnull, "w") as so:
-        p = subprocess.Popen(cmd, env=env, stdout=so, stderr=subprocess.DEVNULL, preexec_fn=pin_tool,
-                             stdin=subprocess.PIPE if stdin_text else subprocess.DEVNULL)
-        if stdin_text:
-            p.stdin.write(stdin_text.encode())
-            p.stdin.close()
+        p = client()
+        p.start(cmd, env, so, subprocess.DEVNULL, stdin_text)
         p.wait()
     for leftover in glob.glob(raw + "*"):
         os.remove(leftover)
