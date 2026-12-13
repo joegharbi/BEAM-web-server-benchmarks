@@ -6,7 +6,7 @@ import time
 
 import load_phases
 from plugins.meter import Meter
-from scaphandre_energy import compute_window_energy, finish_raw, scaphandre_json_args, window_record
+from scaphandre_energy import compute_window_energy, finish_raw, load_power_series, scaphandre_json_args, window_record
 
 logger = logging.getLogger()
 
@@ -39,8 +39,22 @@ class Plugin(Meter):
 
     def stop(self):
         self.process.terminate()
-        self.process.wait(timeout=5)
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:            # it did not end: stop it hard, so the next run starts clean
+            subprocess.run(["sudo", "pkill", "-9", "scaphandre"], capture_output=True, check=False)
         time.sleep(2)  # Ensure OS releases resources
+
+    def window(self, name, t0, t1, container_id=None, pids=None):
+        """Energy over [t0, t1] of one container (container_id) or of some processes (pids); 0 J is no warning
+        (an idle server or tool can use no CPU at all). Used by experiments/load-tools/run.py."""
+        kinds = {pid: "process" for pid in pids} if pids else None
+        return compute_window_energy(self.output_json, name, t0, t1, container_id=container_id,
+                                     pids=set(pids) if pids else None, kinds=kinds, zero_is_normal=True)
+
+    def power_series(self, name, container_id):
+        """The server's and the laptop's power over time (for the per-second series)."""
+        return load_power_series(self.output_json, name, container_id)
 
     def energy(self, name, energy_id, t0, t1):
         return compute_window_energy(self.output_json, name, t0, t1, container_id=energy_id)

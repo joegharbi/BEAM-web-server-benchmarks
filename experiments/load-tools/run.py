@@ -124,6 +124,8 @@ from plugins import loadgen  # noqa: E402
 import system_limits  # noqa: E402
 from plugins import client as client_location  # noqa: E402
 CLIENTS = client_location.available()
+from plugins.meter import scaphandre as scaphandre_meter  # noqa: E402
+METERS = {"scaphandre": scaphandre_meter.Plugin}
 
 LOADGENS = loadgen.available()          # name -> plugin class
 TOOLS = list(LOADGENS)                  # every load generator this script knows
@@ -451,38 +453,21 @@ def ready(cfg, out, temp_ref, cpu_ref):
     return {"waited_s": d["waited_s"], "ready_check": d["ready_check"]}
 
 
-class Meter:
-    """Scaphandre over one run, started as the framework starts it (tools/plugins/meter/scaphandre.py, step 500 ms)."""
-
-    def __init__(self, log):
-        self.log = log
-        subprocess.run(["sudo", "pkill", "-9", "scaphandre"], capture_output=True)
-        time.sleep(1)
-        self.proc = subprocess.Popen(["sudo", shutil.which("scaphandre")] + scaphandre_energy.scaphandre_json_args(log),
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        time.sleep(2)
-        if self.proc.poll() is not None:
-            raise RuntimeError(f"Scaphandre failed to start: {self.proc.stderr.read().strip()}")
-
-    def stop(self):
-        self.proc.terminate()
-        try:
-            self.proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            subprocess.run(["sudo", "pkill", "-9", "scaphandre"], capture_output=True)
-        time.sleep(1)
+def start_meter(log):
+    """Scaphandre over one run (tools/plugins/meter/scaphandre.py, step 500 ms), as the campaigns start it."""
+    meter = METERS["scaphandre"](log)
+    meter.prepare()
+    meter.start()
+    return meter
 
 
-def energies(log, server, tool_pid, t0, t1):
-    s = scaphandre_energy.compute_window_energy(log, CONTAINER, t0, t1, container_id=server.id, zero_is_normal=True)
-    t = scaphandre_energy.compute_window_energy(log, "load-tool", t0, t1, pids={tool_pid},
-                                                kinds={tool_pid: "process"}, zero_is_normal=True)
+def energies(meter, server, tool_pid, t0, t1):
+    s = meter.window(CONTAINER, t0, t1, container_id=server.id)
+    t = meter.window("load-tool", t0, t1, pids=[tool_pid])
     e = {"server_energy_j": s["energy_j"], "tool_energy_j": t["energy_j"], "host_energy_j": s["host_energy_j"],
          "host_power_w": s["host_avg_power_w"], "meter_samples": s["samples"], "meter_coverage": round(s["coverage"], 3)}
     if server.proxies:
-        p = scaphandre_energy.compute_window_energy(log, "docker-proxy", t0, t1, pids=set(server.proxies),
-                                                    kinds={pid: "process" for pid in server.proxies},
-                                                    zero_is_normal=True)
+        p = meter.window("docker-proxy", t0, t1, pids=server.proxies)
         e["proxy_energy_j"] = p["energy_j"]
     return e
 
@@ -494,7 +479,7 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
     fixed_rate = gen.fixed_rate
     cmd, env, stdout_file, stdin_text = gen.command(shape if fixed_rate else "rate", target, seconds, conns, raw)
     parse = gen.parse if gen.name != "idle" else None
-    meter = Meter(raw + ".scaphandre.json") if energy else None
+    meter = start_meter(raw + ".scaphandre.json") if energy else None
     out = open(stdout_file, "w") if stdout_file else subprocess.DEVNULL
     err = open(raw + ".err", "w")
     counter = Recorder(server)
@@ -525,9 +510,9 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
         row["proxy_cpu_s"] = round(proxy1 - proxy0, 3)
     power = None
     if meter:
-        row.update(energies(meter.log, server, proc.pid, t0, t1))
+        row.update(energies(meter, server, proc.pid, t0, t1))
         try:
-            power = scaphandre_energy.load_power_series(meter.log, CONTAINER, server.id)
+            power = meter.power_series(CONTAINER, server.id)
         except Exception as err:                       # the series are an extra: never lose a run over them
             say(f"   no power series for this run: {err}")
     opening = OPEN_SECONDS if shape == "connections" and fixed_rate else 0
@@ -536,7 +521,7 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
         # Energy, CPU and requests of [t0 + opening, t1]; the whole run's figures stay as they are.
         ts = t0 + opening
         if meter:
-            e = energies(meter.log, server, proc.pid, ts, t1) if os.path.exists(meter.log) else None
+            e = energies(meter, server, proc.pid, ts, t1) if os.path.exists(meter.output_json) else None
             if e:
                 row.update({f"steady_{k}": v for k, v in e.items()
                             if k in ("server_energy_j", "tool_energy_j", "host_energy_j", "host_power_w", "meter_coverage")})
@@ -546,8 +531,8 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
             row["steady_seconds"] = round(inside[-1][0] - inside[0][0], 3)
             row["steady_bytes"] = inside[-1][1] - inside[0][1]
             row["bytes_total"] = total
-    if meter and not keep_raw and os.path.exists(meter.log):
-        os.remove(meter.log)
+    if meter and not keep_raw and os.path.exists(meter.output_json):
+        os.remove(meter.output_json)
     try:
         series = counter.series(power)
         with open(raw + ".series.json", "w") as fh:      # every second of the run; describes the machine: local only
