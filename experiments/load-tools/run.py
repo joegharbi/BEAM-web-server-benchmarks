@@ -85,7 +85,6 @@ RATES = [1000, 2000, 5000, 10000, 20000, 40000, 80000]
 PORT = 8001
 URL = f"http://localhost:{PORT}/"
 CONTAINER = "lt-server"
-WARMUP_MAX_RATE = 5000     # k6 warms the server up; it holds 5,000 req/s on the tool CPUs (about 9,200 at most)
 MIN_RATE_SHARE = 0.95      # below this share of the target, the tool leaves the ramp
 MAX_FAILED_SHARE = 0.01    # above this share of failed requests, too
 BURST_EVERY = 5            # set in main(): seconds from one burst to the next
@@ -105,7 +104,7 @@ SETTINGS = {"SERVERS": "erlang-nobw erlang-bw java", "TOOLS": "idle python wrk2 
             "CONNECTION_LEVELS": "100 1000 5000 10000 20000 25000", "OPEN_SECONDS": "0",
             "RECORD_EVERY_SECONDS": "1", "RECORD": "all",
             "SERVER_IMAGES": "",
-            "WARMUP_SECONDS": "20", "PYTHON_REQUESTS": "60000", "DEPLOY": "docker",
+            "WARMUP_SECONDS": "30", "PYTHON_REQUESTS": "60000", "DEPLOY": "docker",
             "SYSTEM_CPUS": "0,4", "TOOL_CPUS": "1,5", "SERVER_CPUS": "2,3,6,7"}
 MAX_RATE_CV_PCT = 5.0      # and when the per-second rate swings more than this (an overloaded tool can still hold
                            # the average: vegeta at 40k/s on Java, ±19 % per second and 2 s median latency)
@@ -135,17 +134,13 @@ def load_generator(name):
                                           burst_every=BURST_EVERY, conn_rate=CONN_RATE))
 
 
-# Kept for experiments/erlang-variants/wakeups.py and the warm-up: the old function names, now through the plugins
+# Kept for experiments/erlang-variants/wakeups.py: the old function names, now through the plugins
 def oha_cmd(rate, seconds, conns, raw):
     return load_generator("oha").command("rate", rate, seconds, conns, raw)[:3]
 
 
 def oha_parse(raw):
     return load_generator("oha").parse(raw)
-
-
-def k6_cmd(rate, seconds, conns, raw):
-    return load_generator("k6").command("rate", rate, seconds, conns, raw)[:3]
 
 
 UNIT = {"rate": "/s", "clients": " clients", "burst": " per burst", "connections": " connections"}
@@ -640,16 +635,29 @@ def save_console(path):
     return tee
 
 
-def warm_up(rate, seconds, conns, out):
-    """Unmeasured load right after the server starts, so that no tool gets a cold server (Java's JIT compiler made
-    the first run of a ramp cost the server about 5 times more CPU than the next ones)."""
+def warm_up(tool, rate, seconds, conns, out):
+    """Unmeasured load right after the server starts, so that no tool gets a cold server: the run's own load
+    generator at the rate of the first level (docs/DESIGN_PLUGINS.md 4.5; experiments/defaults-check). The old
+    warm-up (k6 at no more than 5,000 req/s for 20 s) left Java's first measured run 7.1 % more CPU per request."""
     if seconds <= 0:
         return
-    say(f"   warm-up: k6 at {rate}/s for {seconds} s (not measured)")
-    cmd, env, _ = k6_cmd(rate, seconds, conns, os.path.join(out, ".warmup"))
-    subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=pin_tool)
-    if os.path.exists(os.path.join(out, ".warmup.json")):
-        os.remove(os.path.join(out, ".warmup.json"))
+    say(f"   warm-up: {tool} at {rate}/s for {seconds} s (not measured)")
+    raw = os.path.join(out, ".warmup")
+    cmd, env, stdout_file, stdin_text = load_generator(tool).command("rate", rate, seconds, conns, raw)
+    with open(stdout_file or os.devnull, "w") as so:
+        p = subprocess.Popen(cmd, env=env, stdout=so, stderr=subprocess.DEVNULL, preexec_fn=pin_tool,
+                             stdin=subprocess.PIPE if stdin_text else subprocess.DEVNULL)
+        if stdin_text:
+            p.stdin.write(stdin_text.encode())
+            p.stdin.close()
+        p.wait()
+    for leftover in glob.glob(raw + "*"):
+        os.remove(leftover)
+
+
+def warmup_tool(tools):
+    """The run's first fixed-rate load generator (idle and Python have no rate); oha when there is none."""
+    return next((t for t in tools if LOADGENS[t].fixed_rate), "oha")
 
 
 def held(row, max_p99_ms=0):
@@ -780,7 +788,7 @@ def main():
     ap.add_argument("--connections", type=int)
     ap.add_argument("--repeats", type=int)
     ap.add_argument("--python-requests", type=int)
-    ap.add_argument("--warmup-seconds", type=int, help="unmeasured k6 load after each server start")
+    ap.add_argument("--warmup-seconds", type=int, help="unmeasured load after each server start (the first fixed-rate tool, at the first rate)")
     ap.add_argument("--deploy", nargs="+", choices=["docker", "native"])
     for side in ("system", "tool", "server"):
         ap.add_argument(f"--{side}-cpus", help=f"CPUs for the {side}, e.g. 1,5, or all")
@@ -905,7 +913,7 @@ def main():
             for server_name, deploy in rng.sample(boxes, len(boxes)):   # so a slow drift of the laptop is not a server effect
                 say(f"{server_name} ({deploy}) repeat {rep}: starting {SERVERS[server_name]}")
                 server = Server(SERVERS[server_name], deploy, server_cpus)
-                warm_up(min(a.rates[0], WARMUP_MAX_RATE), a.warmup_seconds, a.connections, out)
+                warm_up(warmup_tool(a.tools), a.rates[0], a.warmup_seconds, a.connections, out)
                 def measure(tool, target, label="", **extra):
                     nonlocal n
                     n += 1
