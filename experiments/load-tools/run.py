@@ -513,7 +513,7 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
     err.close()
     if out is not subprocess.DEVNULL:
         out.close()
-    row = {"tool": tool, "shape": shape if fixed_rate else None, "level": target if fixed_rate else None,
+    row = {"tool": tool, "latency_corrected": gen.latency_corrected, "shape": shape if fixed_rate else None, "level": target if fixed_rate else None,
            "target_rate": (target if shape == "rate" else CONN_RATE if shape == "connections" else None) if fixed_rate else None,
            "target_seconds": seconds,
            "connections": (target if shape in ("clients", "connections") else conns) if fixed_rate else None, "command": " ".join(cmd), "exit": proc.returncode,

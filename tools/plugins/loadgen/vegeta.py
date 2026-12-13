@@ -10,7 +10,10 @@ from . import LoadGenerator
 class Plugin(LoadGenerator):
     name = "vegeta"
     shapes = ("rate",)
-    latency_corrected = None        # still to check (design note 4.4)
+    # Not corrected: vegeta's clock starts when a request is actually sent (lib/attack.go). It adds senders
+    # without limit, so a slow server does not delay the sending; only vegeta's own overload can (checked on the
+    # November results: then its rate swings and run.py marks the run as not held).
+    latency_corrected = False
 
     def version_command(self):
         return [self.bin("vegeta"), "-version"]

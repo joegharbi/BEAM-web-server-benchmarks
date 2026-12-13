@@ -31,7 +31,7 @@ class LoadGenerator:
     shapes = ()               # the shapes it supports
     fixed_rate = True         # False: it runs at its own pace (the Python client) or sends nothing (idle)
     latency_corrected = None  # True: latency counted from when a request should have been sent (no coordinated
-    #                           omission); False: from when it was sent; None: not known yet, or no latency (idle)
+    #                           omission); False: from when it was sent; None: no latency (idle). Written in every run's line.
 
     def __init__(self, ctx):
         self.ctx = ctx
