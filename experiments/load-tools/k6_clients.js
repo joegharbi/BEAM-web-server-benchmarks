@@ -4,7 +4,7 @@ import http from 'k6/http';
 
 export const options = {
   discardResponseBodies: true,
-  summaryTrendStats: ['p(50)', 'p(99)', 'avg', 'max'],
+  summaryTrendStats: ['p(50)', 'p(95)', 'p(99)', 'avg', 'max'],
   scenarios: {
     clients: { executor: 'constant-vus', vus: Number(__ENV.CLIENTS), duration: __ENV.DURATION },
   },

@@ -38,5 +38,7 @@ class Plugin(LoadGenerator):
         total = int(m["http_reqs"]["values"]["count"])
         failed = int(m["http_req_failed"]["values"]["passes"])
         return {"ok": total - failed, "failed": failed, "seconds": d["state"]["testRunDurationMs"] / 1e3,
-                "p50_ms": m["http_req_duration"]["values"]["p(50)"], "p99_ms": m["http_req_duration"]["values"]["p(99)"],
+                "p50_ms": m["http_req_duration"]["values"]["p(50)"],
+                "p95_ms": m["http_req_duration"]["values"].get("p(95)"),  # None in outputs from before 13 Dec 2026
+                "p99_ms": m["http_req_duration"]["values"]["p(99)"],
                 "dropped": int(m.get("dropped_iterations", {}).get("values", {}).get("count", 0))}

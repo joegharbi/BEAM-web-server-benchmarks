@@ -33,4 +33,4 @@ def from_report(d):
     """The common fields from vegeta's JSON report."""
     ok = int(d["status_codes"].get("200", 0))
     return {"ok": ok, "failed": int(d["requests"]) - ok, "seconds": d["duration"] / 1e9,
-            "p50_ms": d["latencies"]["50th"] / 1e6, "p99_ms": d["latencies"]["99th"] / 1e6}
+            "p50_ms": d["latencies"]["50th"] / 1e6, "p95_ms": d["latencies"]["95th"] / 1e6, "p99_ms": d["latencies"]["99th"] / 1e6}

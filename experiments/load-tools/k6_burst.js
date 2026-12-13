@@ -11,7 +11,7 @@ for (let i = 0; i < rounds; i++) {
 
 export const options = {
   discardResponseBodies: true,
-  summaryTrendStats: ['p(50)', 'p(99)', 'avg', 'max'],
+  summaryTrendStats: ['p(50)', 'p(95)', 'p(99)', 'avg', 'max'],
   scenarios: {
     burst: { executor: 'ramping-arrival-rate', startRate: 0, timeUnit: '1s', stages: stages,
              preAllocatedVUs: Number(__ENV.CONNECTIONS), maxVUs: Number(__ENV.CONNECTIONS) },

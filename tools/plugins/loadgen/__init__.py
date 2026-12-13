@@ -1,7 +1,7 @@
 """Load generator plugins: what sends the load (design note docs/DESIGN_PLUGINS.md, section 4.1).
 
 Each module has a class `Plugin(LoadGenerator)`. A load generator says which shapes it supports, builds its
-command for one level, and reads what it wrote into the same few fields (answered, failed, seconds, p50, p99).
+command for one level, and reads what it wrote into the same few fields (answered, failed, seconds, p50, p95, p99).
 Everything it needs comes in a `Context`; it reads no global settings. A new load generator is one new file here.
 
 Shapes: rate (requests per second on a timetable), clients (that many clients, each sends its next request when the
@@ -49,7 +49,7 @@ class LoadGenerator:
         raise NotImplementedError
 
     def parse(self, raw):
-        """After the run: dict with ok, failed, seconds, p50_ms, p99_ms (and its own extras). None: no requests."""
+        """After the run: dict with ok, failed, seconds, p50_ms, p95_ms, p99_ms (and its own extras). None: no requests."""
         raise NotImplementedError
 
 

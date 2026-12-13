@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Baseline: the framework's own HTTP client (tools/plugins/workload/http.py, 'reuse' mode: requests + a thread
 pool of WORKERS threads, 100 as the framework's HTTP_MAX_WORKERS default, one keep-alive connection per worker). It has no rate setting, so it sends
-a fixed number of requests as fast as it can and prints one JSON line: requests, failures, seconds, p50/p99 (ms).
+a fixed number of requests as fast as it can and prints one JSON line: requests, failures, seconds, p50/p95/p99 (ms).
 
     python_client.py URL N_REQUESTS WORKERS
 """
@@ -38,7 +38,7 @@ def main():
     lat = sorted(t for ok, t in results if ok)
     q = statistics.quantiles(lat, n=100) if len(lat) > 1 else [float("nan")] * 99
     print(json.dumps({"requests": n, "ok": len(lat), "failed": n - len(lat), "seconds": seconds,
-                      "p50_ms": q[49] * 1000, "p99_ms": q[98] * 1000}))
+                      "p50_ms": q[49] * 1000, "p95_ms": q[94] * 1000, "p99_ms": q[98] * 1000}))
 
 
 if __name__ == "__main__":

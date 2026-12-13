@@ -22,4 +22,4 @@ class Plugin(LoadGenerator):
 
     def parse(self, raw):
         d = json.loads(open(raw + ".json").read().strip().splitlines()[-1])
-        return {k: d[k] for k in ("ok", "failed", "seconds", "p50_ms", "p99_ms")}
+        return {k: d.get(k) for k in ("ok", "failed", "seconds", "p50_ms", "p95_ms", "p99_ms")}  # no p95 before 13 Dec 2026

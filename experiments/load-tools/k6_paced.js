@@ -19,7 +19,7 @@ for (let i = 0; i < conns; i++) {
 
 export const options = {
   discardResponseBodies: true,
-  summaryTrendStats: ['p(50)', 'p(99)', 'avg', 'max'],
+  summaryTrendStats: ['p(50)', 'p(95)', 'p(99)', 'avg', 'max'],
   scenarios,
 };
 

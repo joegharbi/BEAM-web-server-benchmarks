@@ -35,9 +35,12 @@ class Plugin(LoadGenerator):
         done = re.search(r"(\d+) requests in ([\d.]+)(\w+),", text)
         secs = float(done.group(2)) * {"ms": 1e-3, "s": 1.0, "m": 60.0}[done.group(3)]
         lat = {p: _ms(v, u) for p, v, u in re.findall(r"^\s+(50|99)\.000%\s+([\d.]+)(us|ms|s|m)\s*$", text, re.M)}
+        # p95 is not in wrk2's short list; its detailed table (value in ms, then the percentile) has a 0.950000 row
+        p95 = next((float(v) for v, p in re.findall(r"^\s+([\d.]+)\s+(0\.\d+|1\.0+)\s+\d+", text, re.M)
+                    if float(p) >= 0.95), None)
         sock = re.search(r"Socket errors: connect (\d+), read (\d+), write (\d+), timeout (\d+)", text)
         non2xx = re.search(r"Non-2xx or 3xx responses: (\d+)", text)
         failed = (sum(map(int, sock.groups())) if sock else 0) + (int(non2xx.group(1)) if non2xx else 0)
         total = int(done.group(1))
         return {"ok": total - (int(non2xx.group(1)) if non2xx else 0), "failed": failed, "seconds": secs,
-                "p50_ms": lat.get("50"), "p99_ms": lat.get("99")}
+                "p50_ms": lat.get("50"), "p95_ms": p95, "p99_ms": lat.get("99")}
