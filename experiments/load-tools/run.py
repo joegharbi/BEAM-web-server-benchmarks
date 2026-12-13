@@ -85,6 +85,7 @@ RATES = [1000, 2000, 5000, 10000, 20000, 40000, 80000]
 PORT = 8001
 URL = f"http://localhost:{PORT}/"
 CONTAINER = "lt-server"
+SERVER_OPEN_FILES = 100000   # the server container's open-file limit (docker run --ulimit nofile)
 MIN_RATE_SHARE = 0.95      # below this share of the target, the tool leaves the ramp
 MAX_FAILED_SHARE = 0.01    # above this share of failed requests, too
 BURST_EVERY = 5            # set in main(): seconds from one burst to the next
@@ -120,6 +121,7 @@ def say(text):
 # ---- load generators: plugins in tools/plugins/loadgen (one file each) ---------------------------------------------
 
 from plugins import loadgen  # noqa: E402
+import system_limits  # noqa: E402
 
 LOADGENS = loadgen.available()          # name -> plugin class
 TOOLS = list(LOADGENS)                  # every load generator this script knows
@@ -157,7 +159,7 @@ class Server:
         if deploy == "docker":
             subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True)
             pin = ["--cpuset-cpus", ",".join(map(str, sorted(cpus)))] if cpus else []
-            subprocess.run(["docker", "run", "-d", "--rm", *pin, "--ulimit", "nofile=100000:100000", "--name",
+            subprocess.run(["docker", "run", "-d", "--rm", *pin, "--ulimit", f"nofile={SERVER_OPEN_FILES}:{SERVER_OPEN_FILES}", "--name",
                             CONTAINER, "-e", f"PORT={PORT}", "-p", f"{PORT}:{PORT}", image], check=True,
                            capture_output=True)
         else:
@@ -839,8 +841,13 @@ def main():
     # whatever terminal started this script.
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
-    if a.shape == "connections" and hard < max(levels) + 1000:
-        raise SystemExit(f"open files: at most {hard} per program, too few for {max(levels)} connections")
+    # The machine's limits (open files, local ports) must allow the most connections this run opens at once, so that
+    # no run fails because of the setup instead of the server (docs/DESIGN_PLUGINS.md 4.4). Saved in metadata.json.
+    most = max(levels) if a.shape in ("clients", "connections") else a.connections
+    too_low = system_limits.problems(system_limits.read(), most,
+                                     SERVER_OPEN_FILES if "docker" in a.deploy else None)
+    if too_low:
+        raise SystemExit("this machine cannot hold the run's connections:\n  " + "\n  ".join(too_low))
     Recorder.EVERY = max(1, int(exp["RECORD_EVERY_SECONDS"]))
     Recorder.WHAT = set(Recorder.ALL) if exp["RECORD"].strip() in ("all", "") else set(exp["RECORD"].replace(",", " ").split())
     if Recorder.WHAT - set(Recorder.ALL) - {"none"}:

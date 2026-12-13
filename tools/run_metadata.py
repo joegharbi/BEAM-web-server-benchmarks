@@ -31,6 +31,7 @@ import re
 import shutil
 import subprocess
 import sys
+import system_limits  # noqa: E402  (tools/, next to this file)
 
 _TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
 FILENAME = "metadata.json"
@@ -479,6 +480,7 @@ def machine_state():
         "tcp_tw_reuse": tcp_tw_reuse(),
         "cpu_package_temp_c": cpu_package_temp_c(),
         "load1": load1(),
+        "system_limits": system_limits.read(),
     }
 
 

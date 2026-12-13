@@ -112,6 +112,9 @@ Taken from a comparison with general benchmarking practice. Small, and they make
    (`somaxconn`), local port range. Saved in `metadata.json`; the run does not start if a limit is below what the
    level needs, so a run cannot fail because of the setup instead of the server. (`run.py` already raises the
    open-file limit since the November fix; the check makes it explicit on every machine.)
+   Done in `tools/system_limits.py`: open files and local ports are checked against the most connections a run
+   opens (plus 1,000); the connection queues are recorded only, since what a level needs there depends on how fast
+   the server accepts. On another machine: `python3 tools/system_limits.py --connections N`.
 
 Also already in `run.py`'s recorder and kept in the new core: context switches and TCP sockets per second.
 
