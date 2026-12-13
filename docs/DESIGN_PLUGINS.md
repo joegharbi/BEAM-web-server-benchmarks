@@ -115,11 +115,20 @@ Taken from a comparison with general benchmarking practice. Small, and they make
 
 Also already in `run.py`'s recorder and kept in the new core: context switches and TCP sockets per second.
 
+### 4.5 Defaults with evidence (agreed 13 Dec 2026)
+
+Checked on 473 held runs already measured (`experiments/defaults-check/`, README there):
+- **Length of one load level: 60 s.** The mean power of the first 30 s is within 0.3 % (server) and 0.16 %
+  (laptop) of the whole run, below the spread between repeats (2.4 % and 0.7 %). 60 s is double what is needed.
+- **Warm-up: the same load generator, at the rate of the first level, for 30 s (unmeasured).** With the old
+  warm-up (k6 at no more than 5,000 req/s for 20 s) Erlang was ready, but Java's first measured run still cost
+  7.1 % more CPU per request in its first 10 s (the JVM compiler meeting the higher rate).
+
 ## 5. One run, step by step
 
 1. Check the settings, the machine, the system limits (4.4) and the tools (on every machine involved).
 2. Start the server (Deploy), wait until it answers.
-3. Warm-up (unmeasured), then the readiness gate.
+3. Warm-up (unmeasured, 4.5), then the readiness gate.
 4. Start the meters and the recorder.
 5. Run the load tool (Client location + Load tool) for the level.
 6. Stop the meters and the recorder; collect the tool's output.
