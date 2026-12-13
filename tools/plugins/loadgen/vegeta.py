@@ -1,0 +1,36 @@
+"""vegeta (https://github.com/tsenart/vegeta): fixed-rate HTTP load generator. Shape rate only.
+Its targets come on standard input; its binary results are turned into a JSON report after the run."""
+import json
+import os
+import subprocess
+
+from . import LoadGenerator
+
+
+class Plugin(LoadGenerator):
+    name = "vegeta"
+    shapes = ("rate",)
+    latency_corrected = None        # still to check (design note 4.4)
+
+    def version_command(self):
+        return [self.bin("vegeta"), "-version"]
+
+    def command(self, shape, level, seconds, conns, raw):
+        if shape != "rate":
+            raise ValueError(f"vegeta: no shape {shape}")
+        return ([self.bin("vegeta"), "attack", f"-rate={level}/s", f"-duration={seconds}s",
+                 f"-max-connections={conns}", "-output", raw + ".bin"], None, None, f"GET {self.ctx.url}\n")
+
+    def parse(self, raw):
+        out = subprocess.run([self.bin("vegeta"), "report", "-type=json", raw + ".bin"],
+                             capture_output=True, text=True, check=True).stdout
+        open(raw + ".json", "w").write(out)
+        os.remove(raw + ".bin")
+        return from_report(json.loads(out))
+
+
+def from_report(d):
+    """The common fields from vegeta's JSON report."""
+    ok = int(d["status_codes"].get("200", 0))
+    return {"ok": ok, "failed": int(d["requests"]) - ok, "seconds": d["duration"] / 1e9,
+            "p50_ms": d["latencies"]["50th"] / 1e6, "p99_ms": d["latencies"]["99th"] / 1e6}

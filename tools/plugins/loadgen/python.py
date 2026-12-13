@@ -1,0 +1,25 @@
+"""The framework's own Python client: kept only to repeat older runs (dropped 25 Nov 2026: about 800 req/s at most).
+It has no rate setting: it sends `level` requests as fast as it can."""
+import json
+import os
+
+from . import LoadGenerator
+
+
+class Plugin(LoadGenerator):
+    name = "python"
+    shapes = ("rate",)
+    fixed_rate = False
+    latency_corrected = False
+
+    def version_command(self):
+        return [self.ctx.python, "-c",
+                "import sys, requests; print('Python', sys.version.split()[0], 'requests', requests.__version__)"]
+
+    def command(self, shape, level, seconds, conns, raw):
+        return ([self.ctx.python, os.path.join(self.ctx.scripts_dir, "python_client.py"), self.ctx.url, str(level),
+                 str(conns)], None, raw + ".json", None)
+
+    def parse(self, raw):
+        d = json.loads(open(raw + ".json").read().strip().splitlines()[-1])
+        return {k: d[k] for k in ("ok", "failed", "seconds", "p50_ms", "p99_ms")}

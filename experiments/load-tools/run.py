@@ -118,130 +118,36 @@ def say(text):
         pass
 
 
-# ---- tools: command for (rate, seconds, connections, raw file prefix) and a parser of what they wrote --------------
+# ---- load generators: plugins in tools/plugins/loadgen (one file each) ---------------------------------------------
 
-def wrk2_cmd(rate, seconds, conns, raw):
-    # one thread per CPU the tool may use, as oha, k6 and vegeta do by default (they size themselves to the CPUs)
-    threads = min(len(TOOL_CPUS or os.sched_getaffinity(0)), conns)
-    return [os.path.join(BIN, "wrk2"), f"-t{threads}", f"-c{conns}", f"-d{seconds}s", f"-R{rate}", "--latency", URL], None, raw + ".txt"
+from plugins import loadgen  # noqa: E402
 
-
-def _ms(value, unit):
-    return float(value) * {"us": 1e-3, "ms": 1.0, "s": 1e3, "m": 6e4}[unit]
-
-
-def wrk2_parse(raw):
-    text = open(raw + ".txt").read()
-    done = re.search(r"(\d+) requests in ([\d.]+)(\w+),", text)
-    secs = float(done.group(2)) * {"ms": 1e-3, "s": 1.0, "m": 60.0}[done.group(3)]
-    lat = {p: _ms(v, u) for p, v, u in re.findall(r"^\s+(50|99)\.000%\s+([\d.]+)(us|ms|s|m)\s*$", text, re.M)}
-    sock = re.search(r"Socket errors: connect (\d+), read (\d+), write (\d+), timeout (\d+)", text)
-    non2xx = re.search(r"Non-2xx or 3xx responses: (\d+)", text)
-    failed = (sum(map(int, sock.groups())) if sock else 0) + (int(non2xx.group(1)) if non2xx else 0)
-    total = int(done.group(1))
-    return {"ok": total - (int(non2xx.group(1)) if non2xx else 0), "failed": failed, "seconds": secs,
-            "p50_ms": lat.get("50"), "p99_ms": lat.get("99")}
+LOADGENS = loadgen.available()          # name -> plugin class
+TOOLS = list(LOADGENS)                  # every load generator this script knows
+# The other shapes (SHAPE): the load generators that have them
+SHAPES = {shape: [n for n, c in LOADGENS.items() if c.fixed_rate and shape in c.shapes]
+          for shape in ("clients", "burst", "connections")}
 
 
+def load_generator(name):
+    """The load generator `name`, with the settings of this run (read when called: main() sets them)."""
+    return LOADGENS[name](loadgen.Context(url=URL, bin_dir=BIN, scripts_dir=HERE, python=PY, tool_cpus=TOOL_CPUS,
+                                          burst_every=BURST_EVERY, conn_rate=CONN_RATE))
+
+
+# Kept for experiments/erlang-variants/wakeups.py and the warm-up: the old function names, now through the plugins
 def oha_cmd(rate, seconds, conns, raw):
-    return [os.path.join(BIN, "oha"), "-z", f"{seconds}s", "-c", str(conns), "-q", str(rate), "--latency-correction",
-            "--no-tui", "--output-format", "json", "-o", raw + ".json", URL], None, None
+    return load_generator("oha").command("rate", rate, seconds, conns, raw)[:3]
 
 
 def oha_parse(raw):
-    d = json.load(open(raw + ".json"))
-    ok = int(d["statusCodeDistribution"].get("200", 0))
-    other = sum(int(v) for k, v in d["statusCodeDistribution"].items() if k != "200")
-    # oha stops at the deadline and counts the requests still open then as "aborted due to deadline": not failures
-    errors = sum(int(v) for k, v in d["errorDistribution"].items() if "deadline" not in k)
-    return {"ok": ok, "failed": other + errors, "seconds": d["summary"]["total"], "errors": d["errorDistribution"],
-            "p50_ms": d["latencyPercentiles"]["p50"] * 1e3, "p99_ms": d["latencyPercentiles"]["p99"] * 1e3,
-            "aborted_at_end": sum(int(v) for k, v in d["errorDistribution"].items() if "deadline" in k)}
+    return load_generator("oha").parse(raw)
 
 
-def k6_cmd(rate, seconds, conns, raw, script="k6_http.js"):
-    env = dict(os.environ, RATE=str(rate), DURATION=f"{seconds}s", CONNECTIONS=str(conns), URL=URL,
-               SUMMARY=raw + ".json", K6_NO_USAGE_REPORT="true")
-    return [os.path.join(BIN, "k6"), "run", "-q", "--no-color", os.path.join(HERE, script)], env, raw + ".txt"
+def k6_cmd(rate, seconds, conns, raw):
+    return load_generator("k6").command("rate", rate, seconds, conns, raw)[:3]
 
 
-def k6_paced_cmd(rate, seconds, conns, raw):
-    return k6_cmd(rate, seconds, conns, raw, "k6_paced.js")
-
-
-def k6_parse(raw):
-    d = json.load(open(raw + ".json"))
-    m = d["metrics"]
-    total = int(m["http_reqs"]["values"]["count"])
-    failed = int(m["http_req_failed"]["values"]["passes"])
-    return {"ok": total - failed, "failed": failed, "seconds": d["state"]["testRunDurationMs"] / 1e3,
-            "p50_ms": m["http_req_duration"]["values"]["p(50)"], "p99_ms": m["http_req_duration"]["values"]["p(99)"],
-            "dropped": int(m.get("dropped_iterations", {}).get("values", {}).get("count", 0))}
-
-
-def oha_clients_cmd(clients, seconds, conns, raw):
-    return [os.path.join(BIN, "oha"), "-z", f"{seconds}s", "-c", str(clients), "--no-tui", "--output-format", "json",
-            "-o", raw + ".json", URL], None, None
-
-
-def oha_burst_cmd(burst, seconds, conns, raw):
-    # oha waits BURST_EVERY before its first burst; one more second lets the last burst (at `seconds`) finish
-    return [os.path.join(BIN, "oha"), "-z", f"{seconds + 1}s", "-c", str(conns), "--burst-delay", f"{BURST_EVERY}s",
-            "--burst-rate", str(burst), "--no-tui", "--output-format", "json", "-o", raw + ".json", URL], None, None
-
-
-def k6_clients_cmd(clients, seconds, conns, raw):
-    cmd, env, out = k6_cmd(0, seconds, conns, raw, "k6_clients.js")
-    return cmd, dict(env, CLIENTS=str(clients)), out
-
-
-def k6_burst_cmd(burst, seconds, conns, raw):
-    cmd, env, out = k6_cmd(0, seconds, conns, raw, "k6_burst.js")
-    return cmd, dict(env, BURST=str(burst), EVERY=str(BURST_EVERY), SECONDS=str(seconds)), out
-
-
-def vegeta_cmd(rate, seconds, conns, raw):
-    return [os.path.join(BIN, "vegeta"), "attack", f"-rate={rate}/s", f"-duration={seconds}s",
-            f"-max-connections={conns}", "-output", raw + ".bin"], None, None
-
-
-def vegeta_parse(raw):
-    out = subprocess.run([os.path.join(BIN, "vegeta"), "report", "-type=json", raw + ".bin"],
-                         capture_output=True, text=True, check=True).stdout
-    open(raw + ".json", "w").write(out)
-    os.remove(raw + ".bin")
-    d = json.loads(out)
-    ok = int(d["status_codes"].get("200", 0))
-    return {"ok": ok, "failed": int(d["requests"]) - ok, "seconds": d["duration"] / 1e9,
-            "p50_ms": d["latencies"]["50th"] / 1e6, "p99_ms": d["latencies"]["99th"] / 1e6}
-
-
-def python_cmd(n_requests, seconds, conns, raw):
-    return [PY, os.path.join(HERE, "python_client.py"), URL, str(n_requests), str(conns)], None, raw + ".json"
-
-
-def python_parse(raw):
-    d = json.loads(open(raw + ".json").read().strip().splitlines()[-1])
-    return {k: d[k] for k in ("ok", "failed", "seconds", "p50_ms", "p99_ms")}
-
-
-def idle_cmd(_, seconds, conns, raw):
-    return ["sleep", str(seconds)], None, None
-
-
-VERSIONS = {"wrk2": [os.path.join(BIN, "wrk2"), "-v"], "oha": [os.path.join(BIN, "oha"), "--version"],
-            "k6": [os.path.join(BIN, "k6"), "version"], "vegeta": [os.path.join(BIN, "vegeta"), "-version"],
-            "python": [PY, "-c", "import sys, requests; print('Python', sys.version.split()[0], 'requests', requests.__version__)"]}
-
-# "idle": the server running and no tool for the run's length, to know what the laptop and the server use at rest
-TOOLS = {"idle": (idle_cmd, None), "python": (python_cmd, python_parse), "wrk2": (wrk2_cmd, wrk2_parse), "oha": (oha_cmd, oha_parse),
-         "k6": (k6_cmd, k6_parse), "k6-paced": (k6_paced_cmd, k6_parse), "vegeta": (vegeta_cmd, vegeta_parse)}
-# The other shapes (SHAPE): the level is a number of clients, or the requests of one burst
-SHAPES = {"clients": {"oha": (oha_clients_cmd, oha_parse), "k6": (k6_clients_cmd, k6_parse)},
-          "burst": {"oha": (oha_burst_cmd, oha_parse), "k6": (k6_burst_cmd, k6_parse)},
-          # connections: the level is the number of open connections, the total rate stays CONN_RATE
-          "connections": {"wrk2": (lambda level, seconds, conns, raw: wrk2_cmd(CONN_RATE, seconds, level, raw), wrk2_parse),
-                          "oha": (lambda level, seconds, conns, raw: oha_cmd(CONN_RATE, seconds, level, raw), oha_parse)}}
 UNIT = {"rate": "/s", "clients": " clients", "burst": " per burst", "connections": " connections"}
 
 
@@ -585,19 +491,20 @@ def energies(log, server, tool_pid, t0, t1):
 # ---- one run ----------------------------------------------------------------------------------------------------------
 
 def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="rate"):
-    fixed_rate = tool not in ("python", "idle")
-    make_cmd, parse = SHAPES[shape][tool] if fixed_rate and shape != "rate" else TOOLS[tool]
-    cmd, env, stdout_file = make_cmd(target, seconds, conns, raw)
+    gen = load_generator(tool)
+    fixed_rate = gen.fixed_rate
+    cmd, env, stdout_file, stdin_text = gen.command(shape if fixed_rate else "rate", target, seconds, conns, raw)
+    parse = gen.parse if gen.name != "idle" else None
     meter = Meter(raw + ".scaphandre.json") if energy else None
     out = open(stdout_file, "w") if stdout_file else subprocess.DEVNULL
     err = open(raw + ".err", "w")
     counter = Recorder(server)
     counter.start()
     server0, proxy0, t0, m0 = server.cpu_s(), server.proxy_cpu_s(), time.time(), time.monotonic()
-    proc = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE if tool == "vegeta" else subprocess.DEVNULL,
+    proc = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE if stdin_text else subprocess.DEVNULL,
                             stdout=out, stderr=err, text=True, preexec_fn=pin_tool)
-    if tool == "vegeta":
-        proc.stdin.write(f"GET {URL}\n")
+    if stdin_text:
+        proc.stdin.write(stdin_text)
         proc.stdin.close()
     counter.tool_pid = proc.pid
     _, status, usage = os.wait4(proc.pid, 0)          # rusage of the tool process and all its threads
@@ -947,10 +854,10 @@ def main():
     rate_tools = [t for t in a.tools if t not in once]
     most = len(a.servers) * len(a.deploy) * a.repeats * ((len(levels) + len(a.load_percents)) * len(rate_tools) + len(once))
     with open(os.path.join(out, "tools.txt"), "w") as fh:          # exact versions; each run's command is in runs.jsonl
-        for tool, cmd in VERSIONS.items():
-            if tool in a.tools or (tool == "k6" and "k6-paced" in a.tools):
-                v = subprocess.run(cmd, capture_output=True, text=True)
-                fh.write(f"{tool}: {(v.stdout or v.stderr).strip().splitlines()[0]}\n")
+        for name in ("wrk2", "oha", "k6", "vegeta", "python"):
+            if name in a.tools or (name == "k6" and "k6-paced" in a.tools):
+                v = subprocess.run(load_generator(name).version_command(), capture_output=True, text=True)
+                fh.write(f"{name}: {(v.stdout or v.stderr).strip().splitlines()[0]}\n")
         pins = re.findall(r"^(OHA|K6|VEGETA|WRK2|LUAJIT)=(\S+)", open(os.path.join(HERE, "install.sh")).read(), re.M)
         fh.write("install.sh pins: " + ", ".join(f"{k}={v}" for k, v in pins) + "\n")
     if a.shape != "rate" and skipped:
