@@ -243,9 +243,9 @@ Battery charging during the measurement. While a laptop charges, part of the cha
 
 ### `ENV_MIN_BATTERY_PERCENT`
 
-Default: `50`
+Default: `80`
 
-The measurement does not start while the battery is below this level: charge it first. With charging off the level stays where it is, and a nearly empty laptop may run under other power limits. Machines without a battery are never affected.
+The measurement does not start while the battery is below this level: charge it first. With charging off the level stays where it is, and a nearly empty laptop may run under other power limits. 80, not higher: many laptops stop charging at 80 % to spare the battery (battery care), and would then never start. Machines without a battery are never affected.
 
 Unit: percent, 0 = no check
 

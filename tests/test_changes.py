@@ -1243,12 +1243,15 @@ class LaptopSettings(unittest.TestCase):
             with self.assertRaises(SystemExit) as e:
                 self.pe.do_apply(self.args(battery_charging="off", min_battery=80))
             self.assertIn("64 %", str(e.exception.code))
+            with open(f"{self.root}/power/BAT0/charge_control_end_threshold", "w") as fh:
+                fh.write("60")                                                    # battery care: never above 60
+            self.assertIn("stops charging at 60 %", self.pe.battery_low(80))
             self.assertEqual(self.read("backlight/intel/brightness"), "300")      # untouched
             self.assertEqual(self.read("power/BAT0/charge_behaviour"), "auto")
         finally:
             self.pe.BATTERY_GLOB = saved
         cfg = bench_config.parse("")
-        self.assertEqual((cfg["ENV_BATTERY_CHARGING"], cfg["ENV_MIN_BATTERY_PERCENT"]), ("off", "50"))
+        self.assertEqual((cfg["ENV_BATTERY_CHARGING"], cfg["ENV_MIN_BATTERY_PERCENT"]), ("off", "80"))
         with open(os.path.join(ROOT, "scripts", "run_benchmarks.sh")) as fh:
             self.assertIn('--battery-charging "${CFG_ENV_BATTERY_CHARGING:-unchanged}"', fh.read())
 

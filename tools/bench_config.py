@@ -368,10 +368,11 @@ SCHEMA = {
              "off (no charge_behaviour in Linux) and machines without a battery are left as they are.",
         options={"off": "the charger powers the laptop, the battery waits (recommended)",
                  "unchanged": "leave charging as it is"}),
-    "ENV_MIN_BATTERY_PERCENT": dict(default="50", check=_int(0), unit="percent, 0 = no check",
+    "ENV_MIN_BATTERY_PERCENT": dict(default="80", check=_int(0), unit="percent, 0 = no check",
         help="The measurement does not start while the battery is below this level: charge it first. With\n"
              "charging off the level stays where it is, and a nearly empty laptop may run under other power\n"
-             "limits. Machines without a battery are never affected."),
+             "limits. 80, not higher: many laptops stop charging at 80 % to spare the battery (battery care),\n"
+             "and would then never start. Machines without a battery are never affected."),
     "ON_BATTERY": dict(default="wait", check=_choice("wait", "stop", "ignore"),
         help="A laptop not on its charger: the CPU can run under other power limits on battery. Checked at\n"
              "the start and before every run; a run during which the charger was unplugged is invalid and\n"

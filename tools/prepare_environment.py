@@ -56,6 +56,10 @@ def battery_low(minimum):
     for bat in sorted(glob.glob(BATTERY_GLOB)):
         cap = read(os.path.join(bat, "capacity"))
         if minimum and cap and cap.isdigit() and int(cap) < minimum:
+            limit = read(os.path.join(bat, "charge_control_end_threshold"))   # the laptop's own charge limit
+            if limit and limit.isdigit() and int(limit) < minimum:
+                return (f"the battery is at {cap} % and this laptop stops charging at {limit} % (its battery care "
+                        f"setting), below ENV_MIN_BATTERY_PERCENT={minimum}: lower the setting to {limit} or less")
             return (f"the battery is at {cap} %, below ENV_MIN_BATTERY_PERCENT={minimum}: charge the laptop first "
                     "(or lower the setting)")
     return ""
