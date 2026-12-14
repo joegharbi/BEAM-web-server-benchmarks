@@ -772,7 +772,8 @@ def show(n, row):
         return say(f"{head}: no load, CPU server {row['server_cpu_s']:.2f} s{en}")
     vs = f" ({row['rate_vs_target_pct']:+.1f} %)" if "rate_vs_target_pct" in row else ""
     cv = f", steady ±{row['rate_cv_pct']:.1f} %" if row.get("rate_cv_pct") is not None else ""
-    en = (f", energy tool {row['tool_energy_j'] or 0:.1f} J server {row['server_energy_j']:.1f} J "
+    tool_en = f"tool {row['tool_energy_j']:.1f} J " if row.get("tool_energy_j") is not None else ""   # elsewhere: not here
+    en = (f", energy {tool_en}server {row['server_energy_j']:.1f} J "
           f"laptop {row['host_energy_j']:.0f} J") if "tool_energy_j" in row else ""
     if row.get("psys_host_energy_j") is not None:
         en += f" (psys: server {row.get('psys_server_energy_j') or 0:.1f} J laptop {row['psys_host_energy_j']:.0f} J)"
