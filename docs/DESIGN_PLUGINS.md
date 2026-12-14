@@ -1,6 +1,7 @@
 # Design note: one measuring core with plugins
 
-Status: draft 3 Dec 2026; open questions decided 13 Dec 2026 (section 8). Each step is still agreed before code is written.
+Status: draft 3 Dec 2026; open questions decided 13 Dec 2026 (section 8); steps 1 to 5b and the battery settings
+done 14 Dec 2026 (section 7). Each step is still agreed before code is written.
 
 ## 1. Why this note
 
@@ -78,14 +79,43 @@ out and give them one common shape. A new tool then means a new file, nothing el
 - **Network check:** before a campaign, and saved with it: round-trip time, its jitter, and bandwidth between the
   two machines. Wi-Fi is allowed, but its jitter is then reported as a limitation. A cable is preferred.
 
+Built (steps 5a, 5b):
+- `tools/plugins/client/ssh.py`: the tool's command runs on the client through `tools/remote_run.py` (records its
+  CPU time), in a fresh folder `/tmp/wseb-...` that is copied back and removed after the run. Only SSH and Python 3
+  are needed there. Linux clients only so far (the plugin uses a Linux shell and tar).
+- `tools/network_check.py`, run before the runs and saved as `network.json`: delay and jitter (20 pings; inside SSH
+  where ping is blocked, which adds about 1 ms), speed (64 MB through SSH each way, a lower bound on fast links),
+  the clock difference (recorded only), the server's address as the client sees it, and the link (ethernet,
+  thunderbolt, wifi, routed, container). Each run line records the link. The first try with TCP connections to
+  the SSH port was dropped: OpenSSH 10 treats many connections without a login as an attack and blocks the sender.
+- Before the first run of each deploy, the client must open a connection to the server's port; if not, the run
+  stops with the firewall command to allow it (native servers: ufw blocks them; Docker's published ports pass).
+- Settings (one machine by default): `SERVER=local` (a remote server is refused for now: the meters need the
+  server's sudo and RAPL, so a third machine would drive the runs), `CLIENT=local | ssh:user@address`, `SSH_KEY`,
+  `SERVER_HOST=auto`, `LINK=auto` (a value given is checked against what is found).
+- The pretend second machine (`experiments/load-tools/client-box/`): a container with its own network and CPUs,
+  reached over SSH; `box.sh delay 5 1` fakes 5 ms more delay with 1 ms jitter (the check then reads 5.5 ms and
+  0.58 ms). It shows the path works; its tool still runs on the laptop, so only a real second machine takes the
+  tool's energy out of the laptop's numbers.
+- First finding: with the client elsewhere, Docker's port relay (docker-proxy) does no work (0 s CPU against
+  1 to 4 J per run with a local client), so the laptop's numbers lose that part too.
+- Connection between two machines: a network cable (the laptop has a port; a USB-C to Ethernet adapter on the
+  other machine if it has none), or a Thunderbolt/USB4 cable when both machines have such a port (Linux makes a
+  network of it). A plain USB-C cable between two ordinary USB-C ports does not make a network.
+
 ### 4.3 Meter plugin
 
 Every meter delivers the same thing: a list of (time, power or energy counter) with what it covers.
 - **Scaphandre:** machine and per-process, step 0.5 s.
 - **Own RAPL reader:** psys counter for the machine, and the server's share from cgroup CPU time over all CPU time
-  (agreed on 4 Oct). Fewer moving parts than Scaphandre, no top-50 process cut-off.
-- **TC66:** power on the USB-C cable into the laptop, about 2 readings a second, read over USB. Only valid with a
-  full battery (or a charge limit), which the readiness gate checks.
+  (agreed on 4 Oct). Fewer moving parts than Scaphandre, no top-50 process cut-off. Built (`tools/psys_sampler.py`,
+  step 0.5 s): over 36 runs it agrees with Scaphandre within 1.1 % (laptop, median) and 1.9 % (server); its
+  overhead is below what the TC66 can see at idle (`experiments/meter-overhead/`).
+- **TC66:** power on the USB-C cable into the laptop, read every 0.5 s over USB. Valid only while the battery
+  does not charge: the battery settings below switch charging off. Built (`tools/tc66.py`); psys reads about 6 %
+  above it under load and well below it at idle.
+- **Defaults:** Scaphandre and the own reader whenever energy is measured; the TC66 when its port is given.
+  In the experiment path today; in the campaigns with step 6.
 - **Wall meter:** power at the socket, including the charger's loss. Plugin only if the model can send data;
   otherwise a manual check.
 - **Any other tool** (Kepler, EnergiBridge, CodeCarbon, PowerJoular, ...): decided 13 Dec, every meter tool must fit
@@ -127,6 +157,19 @@ Checked on 473 held runs already measured (`experiments/defaults-check/`, README
   warm-up (k6 at no more than 5,000 req/s for 20 s) Erlang was ready, but Java's first measured run still cost
   7.1 % more CPU per request in its first 10 s (the JVM compiler meeting the higher rate).
 
+### 4.6 The battery (14 Dec 2026)
+
+A laptop that charges while measuring sends part of the charger's power into the battery, and how much changes with
+the battery's level and temperature. So, by default and restored after:
+- `ENV_BATTERY_CHARGING=off`: the charger powers the laptop directly (Linux `charge_behaviour = inhibit-charge`).
+  Laptops that cannot do this, and machines without a battery, are left as they are.
+- `ENV_MIN_BATTERY_PERCENT=80`: the measurement does not start below it (not higher: many laptops stop charging at
+  80 % to spare the battery; the message says so when the laptop's own limit is below the setting).
+- `ON_BATTERY=wait` (already there): never measure on battery; a run during which the charger was unplugged is
+  invalid.
+The battery's level and charging choice are in `metadata.json`. The `untouched` machine profile leaves all of it.
+The published MIPRO runs were measured with charging on.
+
 ## 5. One run, step by step
 
 1. Check the settings, the machine, the system limits (4.4) and the tools (on every machine involved).
@@ -148,17 +191,22 @@ Raw logs stay local (they describe the machine); only trimmed data is published.
 
 ## 7. How we get there: small steps, each checked
 
-| Step | What | Check |
-|---|---|---|
-| 1 | Move the load tools out of `run.py` into load tool plugins. Nothing else changes. | a short reference run gives the same columns and numbers within noise |
-| 1b | The three additions of 4.4: latency columns, the tool's latency mode, the system-limit check. | latency matches the tool's own report; a run with a too low limit is refused |
-| 2 | Add the client location slot with only "local". | same check |
-| 3 | Meter slot on time series: Scaphandre and the own RAPL reader side by side. | both agree on machine energy; the overhead check |
-| 4 | TC66 plugin (and the wall meter if it can send data). | a run with known idle and full load against psys |
-| 5 | Client location "ssh", tried first with a second process on the laptop, then on the second machine when it is here. | the same server on one machine and on two |
-| 6 | The HTTP and WebSocket campaigns run on the new core; the old path is kept until a campaign result is reproduced. | one campaign config reproduced |
+| Step | What | Check | State |
+|---|---|---|---|
+| 1 | Move the load tools out of `run.py` into load tool plugins. Nothing else changes. | a short reference run gives the same columns and numbers within noise | done |
+| 1b | The three additions of 4.4: latency columns, the tool's latency mode, the system-limit check. | latency matches the tool's own report; a run with a too low limit is refused | done |
+| 2 | Add the client location slot with only "local". | same check | done |
+| 3 | Meter slot on time series: Scaphandre and the own RAPL reader side by side. | both agree on machine energy; the overhead check | done |
+| 4 | TC66 plugin (the wall meter stays a manual check). | a run with known idle and full load against psys | done |
+| 5a | Client location "ssh", tried on the pretend second machine (a container). | the same runs through it as locally | done |
+| 5b | Network check and the machine settings (4.2). | a faked delay is measured | done |
+| — | Battery settings (4.6). | charging off and restored on the laptop | done |
+| 5c | Client install: only what the client needs (Python, the load tools at the pinned versions). | the pretend machine runs with its own tools | next |
+| 5d | Before the runs, the client's tools and versions are checked. | a missing tool is refused before any run | |
+| 5e | The second machine, when it is here. | the same server measured with one machine and with two | waits |
+| 6 | The HTTP and WebSocket campaigns run on the new core (meters, profiles); the old path is kept until a campaign result is reproduced. | one campaign config reproduced | |
 
-Steps 1 to 4 (with 1b) need only the laptop. Step 5 waits for the second machine. Each step is agreed before it starts.
+Steps 1 to 5d need only the laptop. Each step is agreed before it starts.
 
 ## 8. Decisions (13 Dec 2026)
 
@@ -173,5 +221,5 @@ Steps 1 to 4 (with 1b) need only the laptop. Step 5 waits for the second machine
 
 ## 9. Not in this note
 
-GUI and web UI, cloud clients, Kubernetes, scores (SCI, ratings), recommendations, notifications. The slots above
+GUI and web UI, cloud clients beyond a plain `ssh:` address, Kubernetes, scores (SCI, ratings), recommendations, notifications. The slots above
 leave room for them, but none is planned before the thesis framework version.
