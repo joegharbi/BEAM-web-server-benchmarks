@@ -216,7 +216,8 @@ Raw logs stay local (they describe the machine); only trimmed data is published.
 | 6b | Other meters in campaigns: METERS=scaphandre psys tc66 (own CSV columns at the end). | containers as in 6a; psys = Scaphandre on the laptop | done |
 | 6c | Load tools in campaigns: LOAD_TOOL, HTTP_RATES, HTTP_SECONDS, HTTP_CONNECTIONS (Load tool CSV columns); settings on the command line (SET). | python as in 6a; oha holds 1000 and 5000/s | done (2026-12-14_185956, 2026-12-14_192721) |
 | 6d | The ssh client in campaigns: CLIENT, SSH_KEY, SERVER_HOST, LINK; network check, tools copied and checked once (network.json); Load Client and Link columns; the energy window is the tool's own start and end (client clock moved onto ours), without SSH's start and copying back (about 0.4 s). | the 6c oha check from the pretend client machine | done (2026-12-14_204912) |
-| 6e–6f | Profiles; one paper campaign reproduced. | | |
+| 6e | Profiles: ready-made pieces of settings (configs/profiles/) stacked with USE="..."; file and SET win; `make profiles`, `make show`; `make run USE=... SET=...` needs no config file. | reference.config rebuilt from pieces gives the same settings; every old campaign file unchanged | done (tests) |
+| 6f | One paper campaign reproduced on the new core. | | |
 
 Steps 1 to 5d need only the laptop. Each step is agreed before it starts.
 

@@ -55,6 +55,13 @@ def _meters(v):
     return v
 
 
+def _use(v):
+    for name in v.split():
+        if not (re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or name.endswith(".config")):
+            raise ValueError(f"'{name}' is not a profile name (letters, digits, -) or a .config file")
+    return " ".join(v.split())
+
+
 def _client(v):
     if v == "local" or re.fullmatch(r"ssh:[^@\s]+@[^@\s]+", v):
         return v
@@ -253,6 +260,12 @@ def _optional_margin(v):
 # generated from this, so the documentation always matches the code.
 SCHEMA = {
     # --- Machine profile ---
+    "USE": dict(default="", check=_use, unit="profile names, separated by spaces, or empty",
+        help="Ready-made pieces of settings (configs/profiles/, `make profiles` lists them), stacked in this order:\n"
+             "a later piece wins over an earlier one, this file wins over every piece, and SET=... wins over all.\n"
+             "A piece holds no machine settings (those are MACHINE profiles) and uses no other pieces. A name ending\n"
+             "in .config is a piece file of your own. The saved bench.config of a measurement has every value the\n"
+             "pieces gave, so it can be repeated even when a piece changes later."),
     "MACHINE": dict(default="minimal", check=_machine, unit="profile name, .config file, or none",
         help="How the machine is prepared: a profile in configs/machine/ (minimal, tolerable, remote, cloud,\n"
              "untouched) or"
@@ -617,6 +630,7 @@ SCHEMA = {
 MACHINE_KEYS = [k for k in SCHEMA if k.startswith(("ENV_", "READY_"))] + [
     "ON_BATTERY", "SETTLE_SECONDS", "RESTING_MEASURE_SECONDS", "INVALID_RUN_RETRIES"]
 PROFILES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "machine")
+USE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "profiles")
 
 
 class ConfigError(Exception):
@@ -665,6 +679,9 @@ def parse(text, machine_text=""):
            for k in SCHEMA}
     if not errors and int(cfg["READY_MAX_WAIT_SECONDS"]) < int(cfg["READY_MIN_WAIT_SECONDS"]):
         errors.append("READY_MAX_WAIT_SECONDS must be at least READY_MIN_WAIT_SECONDS")
+    if not errors and cfg["CLIENT"] == "ssh:user@address":
+        errors.append("CLIENT is still the placeholder of the two-machines profile: give your client, e.g. "
+                      "SET=\"CLIENT=ssh:you@192.168.1.20\"")
     if not errors and cfg["CLIENT"] != "local" and cfg["LOAD_TOOL"] == "python":
         errors.append(f"CLIENT={cfg['CLIENT']} needs a load tool (LOAD_TOOL=oha, k6, ...): the python client runs "
                       "inside the measuring program on this machine")
@@ -704,6 +721,68 @@ def with_settings(text, settings):
         "\n".join(added) + "\n"
 
 
+def profile_names():
+    """The pieces in configs/profiles/ (USE)."""
+    return sorted(f[:-7] for f in os.listdir(USE_DIR) if f.endswith(".config")) if os.path.isdir(USE_DIR) else []
+
+
+def profile_file(name, config_path=""):
+    if name.endswith(".config"):
+        here = os.path.join(os.path.dirname(os.path.abspath(config_path or ".")), name)
+        return here if os.path.isfile(here) else name
+    return os.path.join(USE_DIR, f"{name}.config")
+
+
+def read_profile(name, config_path=""):
+    """{key: value} of one piece (USE). Raises ConfigError."""
+    path = profile_file(name, config_path)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        names = profile_names()
+        raise ConfigError(f"USE: no profile '{name}' ({path})" + (f"; profiles: {', '.join(names)}" if names else ""))
+    seen, errors = _read(text, where=f"profile {name}: ")
+    bad = [k for k in seen if k in MACHINE_KEYS or k == "USE"]
+    if bad:
+        errors.append(f"profile {name}: {', '.join(bad)} cannot be in a profile (machine settings belong in a "
+                      "MACHINE profile, configs/machine/; a profile uses no other profiles)")
+    if errors:
+        raise ConfigError("\n".join(errors))
+    return {k: v for k, (_, v) in seen.items()}
+
+
+def with_profiles(text, config_path=""):
+    """The file's text with the settings of its pieces (USE) added for every key the file does not set itself;
+    a later piece wins over an earlier one. Each added line says which piece it comes from."""
+    seen, _ = _read(text)                      # the file's own errors are reported by parse()
+    names = seen["USE"][1].split() if "USE" in seen else []
+    if not names:
+        return text
+    winner = {}
+    for name in names:
+        for k, v in read_profile(name, config_path).items():
+            winner[k] = (v, name)
+    out = []
+    for name in names:
+        lines = [f"{k}={v}" for k, (v, who) in winner.items() if who == name and k not in seen]
+        if lines:
+            out += [f"# From profile {name} (USE):"] + lines
+    return text.rstrip("\n") + "\n" + "\n".join(out) + "\n" if out else text
+
+
+def profiles_text():
+    """`make profiles`: every piece, its first comment line and its settings."""
+    out = []
+    for name in profile_names():
+        with open(profile_file(name), encoding="utf-8") as fh:
+            text = fh.read()
+        about = next((ln.lstrip("# ").strip() for ln in text.splitlines() if ln.startswith("#") and ln.strip("# ")), "")
+        settings = "  ".join(f"{k}={v}" for k, v in read_profile(name).items())
+        out.append(f"{name:18s} {about}\n{'':18s} {settings}")
+    return "\n".join(out) + "\n"
+
+
 def machine_file(machine, config_path):
     """The profile file MACHINE refers to ("" for none). BENCH_MACHINE_FILE (set when resuming) wins:
     a resumed measurement uses the copy kept in its results folder."""
@@ -725,6 +804,7 @@ def load(path, settings=""):
         text = fh.read()
     if settings and settings.strip():
         text = with_settings(text, settings)
+    text = with_profiles(text, path)
     seen, _ = _read(text)
     machine = seen["MACHINE"][1] if "MACHINE" in seen else SCHEMA["MACHINE"]["default"]
     profile = machine_file(machine, path)
@@ -743,6 +823,7 @@ def load(path, settings=""):
 
 # One line per setting, for the example files (the full text is in docs/CONFIG.md)
 SHORT = {
+    "USE": "ready-made pieces of settings, stacked in order (configs/profiles/, make profiles); this file wins",
     "MACHINE": "machine profile: minimal | tolerable | remote | cloud | untouched (configs/machine/), a .config file, or none",
     "MEASURE": "kinds: static dynamic websocket concurrency payload echo",
     "SERVERS": "server folder names, or TYPE:IMAGE; empty = every server found",
@@ -828,7 +909,7 @@ SHORT = {
 
 # The example measurement file; machine settings live in the profiles (configs/machine/)
 EXAMPLE_LAYOUT = [
-    ("Machine profile", ["MACHINE"]),
+    ("Profiles", ["USE", "MACHINE"]),
     ("What to measure", ["MEASURE", "SERVERS", "VARIANTS", "VARIANT_ORDER", "DEPLOY", "BENCHMARKS_DIR"]),
     ("How much", ["REPEATS", "HTTP_REQUESTS", "IDLE_SECONDS", "WARMUP_SECONDS"]),
     ("Failures and raw data", ["FAILURES_STOP_AFTER", "RAW_DATA", "NATIVE_COPIES"]),
@@ -898,7 +979,17 @@ def docs():
            "measures after 10 minutes without calm and records why. Needs visible RAPL energy counters "
            "(bare-metal instances); the measurement stops at the start without them |",
            "| `untouched` | A machine you must not change (shared with others, or no rights): nothing is changed; "
-           "if it never becomes calm, it measures anyway and records why |", ""]
+           "if it never becomes calm, it measures anyway and records why |", "",
+           "Ready-made pieces of the other settings (USE, configs/profiles/) stack on top of each other; the file wins "
+           "over every piece and SET over all. No config file is needed: `make run USE=\"oha-rates all-meters "
+           "smoke\" SET=\"SERVERS=st-erlang-pure-29-1-1\"`. `make show` with the same USE and SET prints the "
+           "settings without measuring, ready to save as a campaign file; `make profiles` lists the pieces:", "",
+           "| Piece | For | Settings |", "|---|---|---|"]
+    for name in profile_names():
+        with open(profile_file(name), encoding="utf-8") as fh:
+            about = next((ln.lstrip("# ").strip() for ln in fh if ln.startswith("#") and ln.strip("# \n")), "")
+        out.append(f"| `{name}` | {about} | " + ", ".join(f"`{k}={v}`" for k, v in read_profile(name).items()) + " |")
+    out.append("")
     for title, keys in DOCS_LAYOUT:
         out += [f"## {title}", ""]
         for key in keys:
@@ -929,12 +1020,19 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--merge":
         try:
             with open(sys.argv[2], encoding="utf-8") as fh:
-                print(with_settings(fh.read(), settings) if settings.strip() else fh.read(), end="")
+                text = with_settings(fh.read(), settings) if settings.strip() else fh.read()
+            print(with_profiles(text, sys.argv[2]), end="")
         except ConfigError as e:
             sys.exit(f"Config: {e}")
         return
     if len(sys.argv) != 2:
         sys.exit(__doc__)
+    if sys.argv[1] == "--profiles":
+        try:
+            print(profiles_text(), end="")
+        except ConfigError as e:
+            sys.exit(f"Profiles: {e}")
+        return
     if sys.argv[1] == "--example":
         print(example())
         return

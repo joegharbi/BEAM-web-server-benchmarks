@@ -658,8 +658,7 @@ while [[ $# -gt 0 ]]; do
 done
 set -- "${args[@]}"
 if [ -n "${BENCH_SET// /}" ] && [ -z "${CONFIG_FILE:-}" ]; then
-    echo -e "${RED}[ERROR]${NC} SET=... changes settings of a config file: give CONFIG=... too"
-    exit 1
+    CONFIG_FILE="campaigns/custom.config"      # USE=... / SET=... alone: profiles and command line only (step 6e)
 fi
 
 # Benchmark configuration (--config FILE). Without a config the run behaves as before:

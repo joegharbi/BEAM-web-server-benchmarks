@@ -1,5 +1,14 @@
 # Campaigns
 
+Quick runs need no file: ready-made pieces of settings (`make profiles` lists them, configs/profiles/) stack in
+order, and SET wins over them:
+
+    make show USE="oha-rates all-meters smoke" SET="SERVERS=st-erlang-pure-29-1-1"   # the settings, nothing measured
+    make run  USE="oha-rates all-meters smoke" SET="SERVERS=st-erlang-pure-29-1-1"
+
+Save the output of `make show` as a file of your own to keep a campaign. A campaign file can also start with
+`USE=...` and add its own lines (they win over the pieces).
+
 Every server is measured twice, as built and as `<server>-nobw` (BEAM scheduler busy-waiting off:
 `+sbwt none +sbwtdcpu none +sbwtdio none`). Order within each repeat (VARIANT_ORDER=separate, the default): all
 servers as built, then all `-nobw`, shuffled within each group; which group goes first switches every repeat.

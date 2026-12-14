@@ -10,9 +10,9 @@ BENCH_DIR ?= benchmarks
 # Optional benchmark config: make run CONFIG=bench.config (see bench.config.example)
 CONFIG_ARG = $(if $(CONFIG),--config $(CONFIG),)
 # SET="KEY=VALUE KEY2=VALUE": settings that win over the CONFIG file for this run (checked like the file)
-SET_ARG = $(if $(SET),--set '$(SET)',)
+SET_ARG = $(if $(USE),--set 'USE=$(USE)',) $(if $(SET),--set '$(SET)',)
 
-.PHONY: help install clean-build clean-repo clean-results clean-benchmarks clean-env clean-nuclear build run setup graph validate check-health build-test-run run-single run-single-super-quick clean-all clean-build-run clean-all-build-run test tidy index
+.PHONY: profiles show help install clean-build clean-repo clean-results clean-benchmarks clean-env clean-nuclear build run setup graph validate check-health build-test-run run-single run-single-super-quick clean-all clean-build-run clean-all-build-run test tidy index
 
 # --- Colors ---
 GREEN=\033[0;32m
@@ -131,6 +131,12 @@ run: check-env ## Run all benchmarks (log: run plan, [PROGRESS] lines, tail -f l
 		if [ -f "$$v" ]; then . "$$v"; break; fi; \
 	done; \
 	BENCHMARKS_DIR="$(BENCH_DIR)" bash scripts/make_with_sudo_keepalive.sh bash scripts/run_benchmarks.sh $(CONFIG_ARG) $(SET_ARG)
+
+profiles: ## List the ready-made pieces of settings for USE="..." (configs/profiles/)
+	@python3 tools/bench_config.py --profiles
+
+show: ## Print the settings of CONFIG=... with USE="..." and SET="..." without measuring (save it as your own campaign)
+	@python3 tools/bench_config.py --merge "$(if $(CONFIG),$(CONFIG),campaigns/custom.config)" $(SET_ARG)
 
 resume: check-env ## Continue an unfinished measurement (the newest one, or RESUME=results/<folder>)
 	@R="$(RESUME)"; \
@@ -333,6 +339,7 @@ help:  ## Show this help message
 	@printf "  %-22s %s\n" "example" "make run HTTP_MAX_WORKERS=70  # default is 100; HTTP only"
 	@printf "  %-22s %s\n" "example" "make run CONFIG=bench.config  # repeats, rest, machine settings (see bench.config.example)"
 	@printf "  %-22s %s\n" "example" "make run CONFIG=bench.config SET=\"REPEATS=1 METERS=scaphandre psys tc66\"  # settings that win over the file, this run only"
+	@printf "  %-22s %s\n" "example" "make run USE=\"oha-rates all-meters smoke\" SET=\"SERVERS=...\"  # ready-made pieces (make profiles), no config file needed"
 	@printf "  %-22s %s\n" "example" "make resume [RESUME=results/<folder>]  # continue an interrupted measurement (default: the newest)"
 	@printf "  %-22s %s\n" "example" "make reproduce FROM=results/<folder>  # measure an earlier measurement again, new folder"
 	@printf "  %-22s %s\n" "example" "make run HTTP_MAX_WORKERS=system  # override to Python default (None)"

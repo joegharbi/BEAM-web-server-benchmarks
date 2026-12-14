@@ -3,7 +3,9 @@
 # docs/CONFIG.md. The machine settings (CPU, turbo, screen, radios, readiness check) come from
 # the MACHINE profile; any of them written here overrides the profile for this measurement.
 
-# ===== Machine profile =====
+# ===== Profiles =====
+# ready-made pieces of settings, stacked in order (configs/profiles/, make profiles); this file wins
+USE=
 # machine profile: minimal | tolerable | remote | cloud | untouched (configs/machine/), a .config file, or none
 MACHINE=minimal
 

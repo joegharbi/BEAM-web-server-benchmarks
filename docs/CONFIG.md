@@ -22,7 +22,29 @@ Settings given on the command line win over the file, for that run only, and are
 | `cloud` | A rented machine: CPU settings where the provider allows them; shared hardware, so it measures after 10 minutes without calm and records why. Needs visible RAPL energy counters (bare-metal instances); the measurement stops at the start without them |
 | `untouched` | A machine you must not change (shared with others, or no rights): nothing is changed; if it never becomes calm, it measures anyway and records why |
 
-## Machine profile
+Ready-made pieces of the other settings (USE, configs/profiles/) stack on top of each other; the file wins over every piece and SET over all. No config file is needed: `make run USE="oha-rates all-meters smoke" SET="SERVERS=st-erlang-pure-29-1-1"`. `make show` with the same USE and SET prints the settings without measuring, ready to save as a campaign file; `make profiles` lists the pieces:
+
+| Piece | For | Settings |
+|---|---|---|
+| `all-meters` | Every meter: Scaphandre, psys and the TC66 USB-C meter (plug the TC66 in first; TC66_PORT if not /dev/ttyACM0). | `METERS=scaphandre psys tc66` |
+| `check` | A check: three repeats, enough to see the spread between runs. | `REPEATS=3` |
+| `oha-rates` | Load from oha at fixed rates (1000, 5000, 10000 requests per second, 60 s each), latency corrected. | `LOAD_TOOL=oha`, `HTTP_RATES=1000 5000 10000`, `HTTP_SECONDS=60`, `HTTP_CONNECTIONS=100` |
+| `one-machine` | Server and load tool on this laptop. | `CLIENT=local` |
+| `paper` | Paper size: five repeats, as in the MIPRO busy-wait campaign. | `REPEATS=5` |
+| `python-classic` | Load from the framework's own Python client, as in the published papers (HTTP_REQUESTS per level). | `LOAD_TOOL=python`, `HTTP_MAX_WORKERS=100`, `HTTP_CONNECTION=reuse` |
+| `scaphandre-only` | Scaphandre only, as the code before step 6b (the reference numbers). | `METERS=scaphandre` |
+| `smoke` | A quick try that everything runs: one repeat, small levels, short runs (minutes, not hours). | `REPEATS=1`, `HTTP_REQUESTS=1000`, `HTTP_RATES=1000`, `HTTP_SECONDS=10` |
+| `two-machines` | Load tool on a second machine over SSH; give it with SET="CLIENT=ssh:you@address" (needs a load tool, e.g. oha-rates). | `CLIENT=ssh:user@address`, `SERVER_HOST=auto`, `LINK=auto` |
+
+## Profiles
+
+### `USE`
+
+Default: `(empty)`
+
+Ready-made pieces of settings (configs/profiles/, `make profiles` lists them), stacked in this order: a later piece wins over an earlier one, this file wins over every piece, and SET=... wins over all. A piece holds no machine settings (those are MACHINE profiles) and uses no other pieces. A name ending in .config is a piece file of your own. The saved bench.config of a measurement has every value the pieces gave, so it can be repeated even when a piece changes later.
+
+Unit: profile names, separated by spaces, or empty
 
 ### `MACHINE`
 

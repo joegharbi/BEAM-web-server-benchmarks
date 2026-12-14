@@ -1613,6 +1613,11 @@ class WhatToMeasure(unittest.TestCase):
                                       "LOAD_TOOL=oha\nHTTP_RATES=1000 5000\n")
         self.assertIn("Static HTTP:     2 containers × 2 levels = 4", out)
 
+    def test_profiles_reach_the_plan(self):
+        # Step 6e: pieces stacked in the file; smoke after oha-rates leaves one rate
+        rc, out = self.run_until_plan("USE=oha-rates smoke\nMEASURE=static\nSERVERS=st-a st-b\n")
+        self.assertIn("Static HTTP:     2 containers × 1 levels = 2", out)
+
     def test_unknown_name_stops_before_anything(self):
         rc, out = self.run_until_plan("SERVERS=st-zzz\n")
         self.assertEqual(rc, 1)
@@ -4337,3 +4342,90 @@ class ClientInCampaigns(unittest.TestCase):
         i = src.index("start_time, end_time = workload.load_window()")
         self.assertLess(i, src.index("runtime = end_time - start_time"))
         self.assertLess(i, src.index("energy = meter.energy(name, energy_id, start_time, end_time)"))
+
+
+class Profiles(unittest.TestCase):
+    """Step 6e: USE="piece piece ..." stacks ready-made pieces of settings (configs/profiles/)."""
+
+    def setUp(self):
+        import bench_config
+        self.bc = bench_config
+        self.d = tempfile.mkdtemp()
+
+    def resolved(self, text):
+        path = os.path.join(self.d, "c.config")
+        with open(path, "w") as fh:
+            fh.write(text)
+        cfg, _ = self.bc.load(path)
+        return {k: v for k, v in cfg.items() if k not in ("USE", "SHUFFLE_SEED")}
+
+    def test_every_piece_is_valid(self):
+        names = self.bc.profile_names()
+        for must in ("python-classic", "oha-rates", "scaphandre-only", "all-meters", "one-machine", "two-machines",
+                     "smoke", "check", "paper"):
+            self.assertIn(must, names)
+        for name in names:
+            self.assertTrue(self.bc.read_profile(name), name)
+        self.assertIn("oha-rates", self.bc.profiles_text())
+
+    def test_reference_rebuilt_from_pieces(self):
+        with open(os.path.join(ROOT, "campaigns", "check", "reference.config")) as fh:
+            ref = fh.read()
+        own = "\n".join(ln for ln in ref.splitlines() if ln.split("=", 1)[0] in
+                        ("MACHINE", "ENV_CPU_SPEED", "MEASURE", "SERVERS", "VARIANTS", "DEPLOY", "IDLE_SECONDS",
+                         "HTTP_REQUESTS"))
+        self.assertEqual(self.resolved(ref), self.resolved("USE=python-classic scaphandre-only check\n" + own + "\n"))
+
+    def test_order_later_piece_then_file_then_command_line(self):
+        cfg = self.resolved("USE=oha-rates smoke\n")
+        self.assertEqual((cfg["LOAD_TOOL"], cfg["HTTP_RATES"], cfg["HTTP_SECONDS"]), ("oha", "1000", "10"))
+        cfg = self.resolved("USE=smoke oha-rates\n")
+        self.assertEqual((cfg["HTTP_RATES"], cfg["HTTP_SECONDS"]), ("1000 5000 10000", "60"))
+        self.assertEqual(self.resolved("USE=smoke\nREPEATS=4\n")["REPEATS"], "4")             # the file wins
+        merged = self.bc.with_settings("USE=smoke\nREPEATS=4\n", "REPEATS=2 USE=paper")
+        self.assertEqual(self.resolved(merged)["REPEATS"], "2")                               # SET wins over all
+
+    def test_saved_file_has_every_value_and_says_where(self):
+        text = self.bc.with_profiles("USE=all-meters\nREPEATS=2\n")
+        self.assertIn("# From profile all-meters (USE):\nMETERS=scaphandre psys tc66", text)
+        self.assertEqual(self.bc.with_profiles(text), text)                                  # resuming: the same
+
+    def test_mistakes(self):
+        for text, words in (("USE=nope\n", "no profile 'nope'"), ("USE=two-machines oha-rates\n", "placeholder"),
+                            ("USE=Bad_Name\n", "not a profile name")):
+            with self.assertRaises(self.bc.ConfigError) as e:
+                self.resolved(text)
+            self.assertIn(words, str(e.exception))
+        own = os.path.join(self.d, "mine.config")
+        with open(own, "w") as fh:
+            fh.write("ENV_WIFI=off\nUSE=smoke\n")
+        with self.assertRaises(self.bc.ConfigError) as e:
+            self.resolved("USE=mine.config\n")
+        self.assertIn("ENV_WIFI, USE cannot be in a profile", str(e.exception))
+        with open(own, "w") as fh:
+            fh.write("REPEATS=7\n")
+        self.assertEqual(self.resolved("USE=mine.config\n")["REPEATS"], "7")                 # a piece of your own
+
+    def test_two_machines_with_a_real_client(self):
+        cfg = self.resolved("USE=oha-rates two-machines\nCLIENT=ssh:bench@10.0.0.2\n")
+        self.assertEqual((cfg["CLIENT"], cfg["LOAD_TOOL"]), ("ssh:bench@10.0.0.2", "oha"))
+
+    def test_old_campaign_files_unchanged(self):
+        for path in glob.glob(os.path.join(ROOT, "campaigns", "**", "*.config"), recursive=True):
+            with open(path) as fh:
+                text = fh.read()
+            if "USE=" not in text:
+                self.assertEqual(self.bc.with_profiles(text, path), text, path)
+                self.bc.load(path)
+
+    def test_make_passes_use_and_set(self):
+        out = subprocess.run(["make", "-n", "run", "USE=oha-rates smoke", "SET=REPEATS=2"], cwd=ROOT,
+                             capture_output=True, text=True).stdout
+        self.assertIn("--set 'USE=oha-rates smoke' --set 'REPEATS=2'", out)
+        shown = subprocess.run(["make", "-s", "show", "USE=all-meters"], cwd=ROOT, capture_output=True, text=True).stdout
+        self.assertIn("METERS=scaphandre psys tc66", shown)
+
+    def test_script_uses_custom_config_without_config(self):
+        src = open(os.path.join(ROOT, "scripts", "run_benchmarks.sh")).read()
+        self.assertIn('CONFIG_FILE="campaigns/custom.config"', src)
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, "campaigns", "custom.config")))
