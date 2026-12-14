@@ -660,6 +660,7 @@ if [ -n "${CONFIG_FILE:-}" ]; then
     eval "$cfg_out"
     if [ "$CFG_HTTP_MAX_WORKERS" = "system" ]; then HTTP_MAX_WORKERS=""; else HTTP_MAX_WORKERS="$CFG_HTTP_MAX_WORKERS"; fi
     export MEASURE_SCAPH_STEP_MS="$CFG_SCAPH_STEP_MS"
+    export MEASURE_METERS="$CFG_METERS"
     # The config's server folder, unless --bench was given on the command line
     if [ -n "$CFG_BENCHMARKS_DIR" ] && [ "${BENCH_DIR_FROM_CLI:-0}" != "1" ]; then
         BENCHMARKS_DIR="$CFG_BENCHMARKS_DIR"
@@ -1783,6 +1784,43 @@ bench_ask_stop() {
     print_status "INFO" "Ctrl-C: continuing (nothing was interrupted)"
 }
 
+# The TC66 meter (METERS with tc66): one helper for the whole measurement, a log of its own per session (a resumed
+# measurement gets a second one); every run cuts its window out of it (tools/measure_core.py). Battery charging is
+# off while it runs. Stopped before the machine settings are restored.
+bench_start_tc66() {
+    case " ${CFG_METERS:-} " in *" tc66 "*) ;; *) return 0 ;; esac
+    BENCH_TC66_LOG="$RESULTS_DIR/tc66_$(date +%Y%m%d_%H%M%S).txt"
+    ( trap '' INT; exec sudo -n "$PYTHON_PATH" ./tools/tc66.py "$BENCH_TC66_LOG" "$CFG_TC66_PORT" ) \
+        </dev/null >/dev/null 2>"$RESULTS_DIR/.tc66.err" &
+    BENCH_TC66_PID=$!
+    local i
+    for i in $(seq 100); do                      # the first readings, at most 10 s
+        sleep 0.1
+        if ! kill -0 "$BENCH_TC66_PID" 2>/dev/null; then break; fi
+        [ "$(grep -vc '^#' "$BENCH_TC66_LOG" 2>/dev/null || true)" -ge 2 ] && break
+    done
+    if [ "$(grep -vc '^#' "$BENCH_TC66_LOG" 2>/dev/null || true)" -lt 2 ]; then
+        print_status "ERROR" "The TC66 on $CFG_TC66_PORT gave no readings: $(tail -1 "$RESULTS_DIR/.tc66.err" 2>/dev/null)"
+        bench_stop_tc66
+        exit 1
+    fi
+    rm -f "$RESULTS_DIR/.tc66.err"
+    export MEASURE_TC66_LOG="$BENCH_TC66_LOG"
+    print_status "INFO" "TC66 on $CFG_TC66_PORT: a reading every 0.5 s into $(basename "$BENCH_TC66_LOG"), battery charging off"
+}
+
+bench_stop_tc66() {
+    [ -n "${BENCH_TC66_PID:-}" ] || return 0
+    kill "$BENCH_TC66_PID" 2>/dev/null || true   # sudo passes it on; the helper sets battery charging back
+    local i
+    for i in $(seq 100); do
+        kill -0 "$BENCH_TC66_PID" 2>/dev/null || break
+        sleep 0.1
+    done
+    kill -0 "$BENCH_TC66_PID" 2>/dev/null && sudo -n pkill -f "tools/tc66.py $BENCH_TC66_LOG" 2>/dev/null
+    BENCH_TC66_PID=""
+}
+
 bench_restore_environment() {
     [ "$BENCH_ENV_APPLIED" -eq 1 ] || return 0
     BENCH_ENV_APPLIED=0
@@ -1845,6 +1883,7 @@ bench_on_exit() {
     # A closed terminal must not stop the restore (a write to it would end the script)
     trap '' PIPE
     rm -f "$RESULTS_DIR/.running"
+    bench_stop_tc66
     bench_restore_environment
     bench_unblock_sleep
     "$PYTHON_PATH" ./tools/results_index.py index "$RESULTS_PARENT_DIR" --quiet 2>/dev/null || true
@@ -1928,6 +1967,7 @@ main() {
         print_status "INFO" "Free disk space: $(bench_free_gb) GB (raw data kept: ~45 KB per second of measuring; RAW_DATA=$CFG_RAW_DATA)"
     fi
     bench_apply_environment
+    bench_start_tc66                              # before the settle wait: the laptop settles with charging off
     if [ -n "${CONFIG_FILE:-}" ]; then
         if [ "$CFG_SETTLE_SECONDS" -gt 0 ]; then
             print_status "INFO" "Letting the machine settle for ${CFG_SETTLE_SECONDS}s ..."

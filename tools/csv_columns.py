@@ -35,12 +35,15 @@ CONTAINER = ["Container CPU Limit", "Container Energy (J)", "Container Energy, C
 HOST = ["Host CPUs", "Host Energy (J)", "Host Avg Power (W)", "Host CPU Temp Start (C)", "Host CPU Temp End (C)",
         "Host Throttled (ms)", "Host CPU Speed Limit Min (MHz)", "Host CPU Avg Speed (MHz)"]
 IDLE = ["Idle Time (s)", "Container Idle Energy (J)", "Container Idle Avg Power (W)", "Host Idle Avg Power (W)"]
+# Other meters next to Scaphandre (METERS), one block at the end so that the columns above never move
+OTHER_METERS = ["Host Energy, psys (J)", "Container Energy, psys (J)", "Energy Window Coverage, psys",
+                "Host Energy, TC66 (J)", "Energy Window Coverage, TC66"]
 RUN_QUALITY = ["Warm-up (s)", "Waited Before Start (s)", "Waited Before Load (s)", "Ready Check", "Energy Samples",
                "Energy Sampling Step (ms)", "Energy Window Coverage", "Raw Log", "Server Processes"]
 
-HTTP_COLUMNS = RUN + HTTP_WORKLOAD + HTTP_PERFORMANCE + CONTAINER + HOST + IDLE + RUN_QUALITY
-WS_COLUMNS = RUN + WS_WORKLOAD + WS_PERFORMANCE + CONTAINER + HOST + IDLE + RUN_QUALITY
-ECHO_COLUMNS = RUN + ECHO_WORKLOAD + ECHO_PERFORMANCE + CONTAINER + HOST + IDLE + RUN_QUALITY
+HTTP_COLUMNS = RUN + HTTP_WORKLOAD + HTTP_PERFORMANCE + CONTAINER + HOST + IDLE + RUN_QUALITY + OTHER_METERS
+WS_COLUMNS = RUN + WS_WORKLOAD + WS_PERFORMANCE + CONTAINER + HOST + IDLE + RUN_QUALITY + OTHER_METERS
+ECHO_COLUMNS = RUN + ECHO_WORKLOAD + ECHO_PERFORMANCE + CONTAINER + HOST + IDLE + RUN_QUALITY + OTHER_METERS
 
 # Names of earlier releases -> current names
 RENAMED = {

@@ -499,6 +499,22 @@ How the HTTP client uses TCP connections.
 | `reuse` | one kept-alive connection per worker, like browsers (recommended) |
 | `per-request` | a new connection for every request, as in the published results; fails above ~28,000 requests when the client runs out of ports |
 
+### `METERS`
+
+Default: `scaphandre psys`
+
+The energy meters of every run (docs/DESIGN_PLUGINS.md 4.3). Scaphandre fills the Container and Host Energy columns as before. Each other meter adds its own columns at the end of the CSV:   psys   our own reader of the laptop's energy counter, every 0.5 s; the server's share by its CPU time          (Host Energy, psys / Container Energy, psys). Agrees with Scaphandre within about 2 %.   tc66   the TC66 USB-C meter between the charger and the laptop (TC66_PORT): the power going into          the laptop, from outside it (Host Energy, TC66). Started once for the whole measurement;          the measurement stops if it gives no readings. Battery charging is off meanwhile. A psys meter that fails to start leaves its columns empty; the run goes on.
+
+Unit: meter names, Scaphandre first
+
+### `TC66_PORT`
+
+Default: `/dev/ttyACM0`
+
+Where the TC66 meter is plugged in (METERS with tc66).
+
+Unit: serial port
+
 ### `SCAPH_STEP_MS`
 
 Default: `500`

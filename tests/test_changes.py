@@ -3991,3 +3991,23 @@ class ClientFiles(unittest.TestCase):
         self.assertEqual(c._map(os.path.join(ROOT, "experiments", "load-tools", "bin", "oha")),
                          "/home/u/.cache/wseb-client/experiments/load-tools/bin/oha")
         self.assertTrue(c._map(os.path.join(ROOT, "results", "x", "raw")).startswith("/tmp/wseb-"))
+
+
+class OtherMeters(unittest.TestCase):
+    """Step 6b: more meters next to Scaphandre in the campaigns; the earlier columns never move."""
+
+    def test_meters_setting(self):
+        import bench_config
+        self.assertEqual(bench_config.parse("")["METERS"], "scaphandre psys")
+        self.assertEqual(bench_config.parse("METERS=scaphandre psys tc66\n")["METERS"], "scaphandre psys tc66")
+        for bad in ("psys scaphandre", "scaphandre kepler", "scaphandre psys psys"):
+            with self.assertRaises(bench_config.ConfigError):
+                bench_config.parse(f"METERS={bad}\n")
+
+    def test_new_columns_come_last(self):
+        import csv_columns
+        for cols in (csv_columns.HTTP_COLUMNS, csv_columns.WS_COLUMNS, csv_columns.ECHO_COLUMNS):
+            self.assertEqual(cols[-len(csv_columns.OTHER_METERS):], csv_columns.OTHER_METERS)
+            self.assertEqual(cols[:-len(csv_columns.OTHER_METERS)][-1], "Server Processes")   # as before 6b
+        self.assertEqual(csv_columns.scope_of("Host Energy, psys (J)"), "Host")
+        self.assertEqual(csv_columns.scope_of("Container Energy, psys (J)"), "Container")

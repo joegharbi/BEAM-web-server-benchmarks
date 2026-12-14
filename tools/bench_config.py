@@ -39,6 +39,16 @@ def _int(lo=None):
     return check
 
 
+def _meters(v):
+    names = v.split()
+    if not names or names[0] != "scaphandre":
+        raise ValueError("must start with scaphandre (it fills the Container and Host Energy columns)")
+    unknown = [n for n in names if n not in ("scaphandre", "psys", "tc66")]
+    if unknown or len(set(names)) != len(names):
+        raise ValueError(f"known meters: scaphandre, psys, tc66 (each once); not {' '.join(unknown) or 'twice'}")
+    return v
+
+
 def _choice(*options):
     def check(v):
         if v not in options:
@@ -527,6 +537,17 @@ SCHEMA = {
         options={"reuse": "one kept-alive connection per worker, like browsers (recommended)",
                  "per-request": "a new connection for every request, as in the published results;\n"
                                 "#                fails above ~28,000 requests when the client runs out of ports"}),
+    "METERS": dict(default="scaphandre psys", check=_meters, unit="meter names, Scaphandre first",
+        help="The energy meters of every run (docs/DESIGN_PLUGINS.md 4.3). Scaphandre fills the Container and Host\n"
+             "Energy columns as before. Each other meter adds its own columns at the end of the CSV:\n"
+             "  psys   our own reader of the laptop's energy counter, every 0.5 s; the server's share by its CPU time\n"
+             "         (Host Energy, psys / Container Energy, psys). Agrees with Scaphandre within about 2 %.\n"
+             "  tc66   the TC66 USB-C meter between the charger and the laptop (TC66_PORT): the power going into\n"
+             "         the laptop, from outside it (Host Energy, TC66). Started once for the whole measurement;\n"
+             "         the measurement stops if it gives no readings. Battery charging is off meanwhile.\n"
+             "A psys meter that fails to start leaves its columns empty; the run goes on."),
+    "TC66_PORT": dict(default="/dev/ttyACM0", check=lambda v: v, unit="serial port",
+        help="Where the TC66 meter is plugged in (METERS with tc66)."),
     "SCAPH_STEP_MS": dict(default="500", check=_int(10), unit="milliseconds, 10 or more",
         help="How often Scaphandre reads the power. Smaller = more detail but Scaphandre itself uses more power."),
 
@@ -707,6 +728,8 @@ SHORT = {
     "ECHO_SIZES_BYTES": "echo tests: message sizes (bytes)",
     "HTTP_MAX_WORKERS": "parallel HTTP requests (threads), or system",
     "HTTP_CONNECTION": "reuse = one kept-alive connection per worker, per-request = a new one each time",
+    "METERS": "energy meters of every run, Scaphandre first: scaphandre [psys] [tc66]",
+    "TC66_PORT": "serial port of the TC66 meter (METERS with tc66)",
     "SCAPH_STEP_MS": "Scaphandre sampling step (ms)",
     "IDLE_SECONDS": "measure each server idle this long before its load; 0 = off",
     "WARMUP_SECONDS": "unmeasured traffic this long after the server starts; 0 = off",
@@ -719,7 +742,7 @@ EXAMPLE_LAYOUT = [
     ("How much", ["REPEATS", "HTTP_REQUESTS", "IDLE_SECONDS", "WARMUP_SECONDS"]),
     ("Failures and raw data", ["FAILURES_STOP_AFTER", "RAW_DATA", "NATIVE_COPIES"]),
     ("Order of the runs", ["SHUFFLE", "SHUFFLE_SEED"]),
-    ("Load and energy measurement", ["HTTP_MAX_WORKERS", "HTTP_CONNECTION", "SCAPH_STEP_MS"]),
+    ("Load and energy measurement", ["HTTP_MAX_WORKERS", "HTTP_CONNECTION", "METERS", "TC66_PORT", "SCAPH_STEP_MS"]),
     ("WebSocket workloads (full runs; --quick and --super-quick keep their short lists)",
      ["WS_BURST_CLIENTS", "WS_BURST_SIZES_KB", "WS_BURST_BURSTS", "WS_BURST_INTERVAL_SECONDS",
       "WS_STREAM_CLIENTS", "WS_STREAM_SIZES_KB", "WS_STREAM_RATE_PER_SECOND", "WS_STREAM_DURATION_SECONDS",

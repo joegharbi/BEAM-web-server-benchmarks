@@ -3,7 +3,7 @@ workload and every deploy. What differs comes from plugins (tools/plugins/):
 
   deploy    where the server runs (container, native)
   workload  what load it gets (http, websocket)
-  meter     how its energy is measured (scaphandre)
+  meter     how its energy is measured (scaphandre; other meters next to it: MEASURE_METERS, step 6b)
 
 measure_docker.py (HTTP) and measure_websocket.py (WebSocket) are its entry points, with their
 command lines as before. The steps of measure():
@@ -276,6 +276,11 @@ def measure(args, workload):
     port_in_use(args.port_mapping.split(":")[0])
     meter = plugins.load("meter", args.meter)(output_json)
     meter.prepare()
+    # Other meters next to the main one (METERS in the config; by hand: none), each with its own columns
+    psys = None
+    if "psys" in os.environ.get("MEASURE_METERS", "").split()[1:]:
+        from plugins.meter import psys as psys_meter
+        psys = psys_meter.Plugin(os.path.splitext(output_json)[0] + ".psys.txt")
 
     # 2. the server, until it answers
     deploy = plugins.load("deploy", args.deploy)(args.server_image, name, args.port_mapping, args.network, docker_path)
@@ -299,6 +304,12 @@ def measure(args, workload):
     say(f"{name} | Scaphandre power sampling + {workload.name} load | {workload.describe(args, url)}")
     logger.info("Starting Scaphandre...")
     meter.start()
+    if psys is not None:
+        try:
+            psys.start()
+        except (RuntimeError, OSError) as e:          # a second meter must never cost the run
+            logger.warning("%s | psys meter did not start (%s); its columns stay empty", name, e)
+            psys = None
     time.sleep(2)
     if args.idle_s > 0:
         say(f"{name} | idle {args.idle_s:g}s (measured, {workload.idle_note}) …")
@@ -354,6 +365,8 @@ def measure(args, workload):
     logger.info("Waiting for Scaphandre...")
     time.sleep(5)
     meter.stop()
+    if psys is not None:
+        psys.stop()
     energy_id = deploy.energy_id()
     energy = meter.energy(name, energy_id, start_time, end_time)
     phases, output_json = meter.finish(name, energy_id, start_time, end_time, energy, idle, args.warmup_s)
@@ -388,6 +401,21 @@ def measure(args, workload):
         "Raw Log": csv_columns.raw_log_field(output_json),
         "Server Processes": server_box.describe(box_processes),
     }
+    if psys is not None:
+        server_s = (cpu_end - cpu_start) / 1e6 if cpu_start is not None and cpu_end is not None else None
+        p = psys.window(start_time, end_time, {"server": server_s})
+        values.update({"Host Energy, psys (J)": round(p["psys_host_energy_j"], 6) if "psys_host_energy_j" in p else "",
+                       "Container Energy, psys (J)": round(p["psys_server_energy_j"], 6)
+                       if p.get("psys_server_energy_j") is not None else "",
+                       "Energy Window Coverage, psys": p["psys_coverage"]})
+        if os.environ.get("MEASURE_RAW_DATA") == "delete":
+            os.remove(psys.output_file)
+    tc66_log = os.environ.get("MEASURE_TC66_LOG", "")     # one log for the whole measurement (run_benchmarks.sh)
+    if "tc66" in os.environ.get("MEASURE_METERS", "").split() and tc66_log:
+        from plugins.meter import tc66 as tc66_meter
+        t = tc66_meter.Plugin(tc66_log).window(start_time, end_time)
+        values.update({"Host Energy, TC66 (J)": round(t["tc66_host_energy_j"], 6) if "tc66_host_energy_j" in t else "",
+                       "Energy Window Coverage, TC66": t["tc66_coverage"]})
     index = workload.index(args)
     load_conditions.judge(watch, values, output_csv, workload.measurement(args), args.server_image, index)
     csv_columns.append(output_csv, workload.columns, values)

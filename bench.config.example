@@ -50,6 +50,10 @@ SHUFFLE_SEED=
 HTTP_MAX_WORKERS=100
 # reuse = one kept-alive connection per worker, per-request = a new one each time
 HTTP_CONNECTION=reuse
+# energy meters of every run, Scaphandre first: scaphandre [psys] [tc66]
+METERS=scaphandre psys
+# serial port of the TC66 meter (METERS with tc66)
+TC66_PORT=/dev/ttyACM0
 # Scaphandre sampling step (ms)
 SCAPH_STEP_MS=500
 

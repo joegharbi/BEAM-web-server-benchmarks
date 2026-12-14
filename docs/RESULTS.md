@@ -67,6 +67,7 @@ HTTP columns, WebSocket files the same with the WebSocket columns.
 | 4. Host | Host CPUs, Host Energy (J), Host Avg Power (W), Host CPU Temp Start (C), Host CPU Temp End (C), Host Throttled (ms), Host CPU Speed Limit Min (MHz), Host CPU Avg Speed (MHz) |
 | 5. Idle | Idle Time (s), Container Idle Energy (J), Container Idle Avg Power (W), Host Idle Avg Power (W) |
 | 6. How the run went | Warm-up (s), Waited Before Start (s), Waited Before Load (s), Ready Check, Energy Samples, Energy Sampling Step (ms), Energy Window Coverage, Raw Log, Server Processes |
+| 7. Other meters | Host Energy, psys (J), Container Energy, psys (J), Energy Window Coverage, psys, Host Energy, TC66 (J), Energy Window Coverage, TC66 |
 
 Files written by earlier releases use older names (for example `Total Energy (J)` for `Container Energy (J)`,
 `Num CPUs` for `Host CPUs`); the statistics and the graph window read them under the current names. The
@@ -83,6 +84,17 @@ seconds x Host CPUs)), the rule Scaphandre applies every 0.5 s. It reads no thre
 meter falls behind (a server with thousands of threads), but it prices every CPU-second at the load's average
 power. Empty where the CPU counter could not be read, and in files written before this column. A run where the
 two differ by more than 25% (both above 1 J) gets a warning.
+
+**Other meters (METERS):** each meter next to Scaphandre has its own columns at the end, so the columns above
+never move. psys is our own reader of the laptop's energy counter (RAPL psys), read every 0.5 s by
+`tools/psys_sampler.py`: Host Energy, psys is the counter's difference over the load window; Container Energy,
+psys is the server's CPU time over all CPU time of the machine in the same window (all CPUs, idle included) times
+that energy, the same split as Scaphandre's. Its log is `raw/<run>.psys.txt` (deleted with RAW_DATA=delete).
+Coverage 1.0 = its readings cover the whole window. The TC66 measures the power going into the laptop on its USB-C
+cable (from outside the laptop, so it includes what psys does not see, such as the power supply's own loss);
+Host Energy, TC66 is that power over the load window, from `tc66_<time>.txt` in the results folder (one log per
+session, a reading every 0.5 s); coverage 0 = a gap of more than 2 s in its readings. It gives no server share.
+Empty when the meter is not in METERS, did not start, or in files written before these columns.
 
 **Container CPU:** Total CPU (%*s, 100 = one core busy for one second) and Avg CPU are the server's CPU time
 over exactly the load window, from its cgroup's own counter (`cpu.stat` usage_usec, read at the start and end
