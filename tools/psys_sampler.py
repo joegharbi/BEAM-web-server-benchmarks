@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Root helper of the psys meter (tools/plugins/meter/psys.py): every 0.1 s, one line with the time, the laptop's
+"""Root helper of the psys meter (tools/plugins/meter/psys.py): every 0.5 s, one line with the time, the laptop's
 energy counter (RAPL psys, the counter Scaphandre reads too) and the CPU time of all CPUs so far (busy, and in all).
 
     sudo python3 tools/psys_sampler.py OUTPUT_FILE
@@ -15,7 +15,7 @@ import signal
 import sys
 import time
 
-STEP_S = 0.1
+STEP_S = 0.5     # as Scaphandre; 0.1 s woke the idle laptop 10 times a second (meter-overhead/psys_overhead.py)
 
 
 def psys_domain():

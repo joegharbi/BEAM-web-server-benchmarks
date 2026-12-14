@@ -1,6 +1,6 @@
 """Meter: our own reader of the laptop's energy counter (RAPL psys), next to Scaphandre (design note 4.3, step 3b).
 
-The laptop's energy over a window is the counter's difference, read every 0.1 s by tools/psys_sampler.py. A part's
+The laptop's energy over a window is the counter's difference, read every 0.5 s by tools/psys_sampler.py. A part's
 share (server, load tool, docker-proxy) is its CPU time over the machine's total CPU time in the same window (all
 CPUs, idle time included, from /proc/stat), times the laptop's energy (agreed 4 Oct 2026). Scaphandre divides the
 same way, so both meters' shares can be compared directly. Fewer moving parts than Scaphandre: no process list, no top-50 cut-off.
