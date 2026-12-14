@@ -28,6 +28,11 @@ WebSocket: burst and stream with 100 clients, 8 KB and 1 MB messages.
 | WebSocket | `make run CONFIG=campaigns/paper/websocket.config` | 440 | ~10 h | ~0.5 GB + ~0.5 GB native copies |
 | WebSocket, mist again | `make run CONFIG=campaigns/paper/websocket-mist.config` | 80 | ~2 h | small |
 
+Again on the new code (step 6f, about 6-7 h), then compared with October, server by server:
+
+    make run CONFIG=campaigns/paper/static.config SET="REPEATS=2 HTTP_REQUESTS=5000 80000 METERS=scaphandre"
+    ./srv/bin/python3 tools/compare_campaigns.py results/2026-10-08_231638 results/<new folder> --out results/<new folder>/compare.md
+
 The campaign ran 2026-10-08 to 2026-10-11 with WSEB v1.6.0. Its WebSocket client offered compression
 (permessage-deflate); only mist accepted it, so mist compressed every message and the other servers did not. The
 client no longer offers it, and `websocket-mist.config` measures mist again without it. Both mist runs are kept

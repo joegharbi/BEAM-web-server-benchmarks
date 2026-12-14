@@ -4444,3 +4444,37 @@ class Profiles(unittest.TestCase):
         src = open(os.path.join(ROOT, "scripts", "run_benchmarks.sh")).read()
         self.assertIn('CONFIG_FILE="campaigns/custom.config"', src)
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "campaigns", "custom.config")))
+
+
+class CompareCampaigns(unittest.TestCase):
+    """Step 6f: tools/compare_campaigns.py puts a new measurement next to an old one, server by server."""
+
+    def folder(self, rows, images, kernel, old_names=False):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "static"))
+        energy = "Total Energy (J)" if old_names else "Container Energy (J)"       # an old release's name
+        with open(os.path.join(d, "static", "s.csv"), "w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(["Container Name", "Total Requests", energy, "Host Energy (J)", "Requests/s", "Failed Requests"])
+            w.writerows(rows)
+        with open(os.path.join(d, "static", "summary.csv"), "w") as fh:
+            fh.write("ignored\n")
+        with open(os.path.join(d, "metadata.json"), "w") as fh:
+            json.dump({"software_and_machine": {"kernel": kernel}, "images": images}, fh)
+        return d
+
+    def test_same_and_different(self):
+        import compare_campaigns as cc
+        old = self.folder([["a", 5000, 10, 200, 800, 0], ["a", 5000, 12, 210, 820, 0],
+                           ["b", 5000, 20, 200, 800, 0], ["b", 5000, 20, 200, 800, 0]],
+                          {"a": "img1", "b": "img2"}, "6.12.111", old_names=True)
+        new = self.folder([["a", 5000, 11.5, 205, 810, 0],              # inside the old range
+                           ["b", 5000, 20.8, 260, 800, 3]],             # +4 % energy (same), +30 % host (different)
+                          {"a": "img1", "b": "img9"}, "6.12.121")
+        text, counts = cc.compare(old, new)
+        self.assertEqual(counts["Container Energy (J)"], [2, 0])
+        self.assertEqual(counts["Host Energy (J)"], [1, 1])
+        self.assertIn("b 5000 Host Energy (J): +30.0 %", text)
+        self.assertIn("| kernel | 6.12.111 | 6.12.121 (changed) |", text)
+        self.assertIn("image changed since the old measurement: b", text)
+        self.assertIn("b (image changed) (3 failed now)", text)
