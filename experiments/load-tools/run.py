@@ -86,6 +86,7 @@ PORT = 8001
 URL = f"http://localhost:{PORT}/"
 TOOL_URL = URL             # where the load tools send: the server as the client machine reaches it (--server-host)
 CLIENT, SSH_KEY = "local", None   # where the load tools run: local, or ssh:user@host (step 5)
+LINK_KIND = "local"        # set in main(): the network between server and client (tools/network_check.py)
 CONTAINER = "lt-server"
 SERVER_OPEN_FILES = 100000   # the server container's open-file limit (docker run --ulimit nofile)
 MIN_RATE_SHARE = 0.95      # below this share of the target, the tool leaves the ramp
@@ -109,7 +110,7 @@ SETTINGS = {"SERVERS": "erlang-nobw erlang-bw java", "TOOLS": "idle python wrk2 
             "SERVER_IMAGES": "",
             "WARMUP_SECONDS": "30", "PYTHON_REQUESTS": "60000", "DEPLOY": "docker",
             "SYSTEM_CPUS": "0,4", "TOOL_CPUS": "1,5", "SERVER_CPUS": "2,3,6,7", "TC66": "off",
-            "CLIENT": "local", "SSH_KEY": "", "SERVER_HOST": "localhost"}
+            "SERVER": "local", "CLIENT": "local", "SSH_KEY": "", "SERVER_HOST": "auto", "LINK": "auto"}
 MAX_RATE_CV_PCT = 5.0      # and when the per-second rate swings more than this (an overloaded tool can still hold
                            # the average: vegeta at 40k/s on Java, ±19 % per second and 2 s median latency)
 
@@ -125,6 +126,7 @@ def say(text):
 
 from plugins import loadgen  # noqa: E402
 import system_limits  # noqa: E402
+import network_check  # noqa: E402
 from plugins import client as client_location  # noqa: E402
 CLIENTS = client_location.available()
 from plugins.meter import scaphandre as scaphandre_meter  # noqa: E402
@@ -516,7 +518,7 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
     row = {"tool": tool, "latency_corrected": gen.latency_corrected, "shape": shape if fixed_rate else None, "level": target if fixed_rate else None,
            "target_rate": (target if shape == "rate" else CONN_RATE if shape == "connections" else None) if fixed_rate else None,
            "target_seconds": seconds,
-           "connections": (target if shape in ("clients", "connections") else conns) if fixed_rate else None, "command": " ".join(cmd), "exit": returncode, "client": CLIENT,
+           "connections": (target if shape in ("clients", "connections") else conns) if fixed_rate else None, "command": " ".join(cmd), "exit": returncode, "client": CLIENT, "link": LINK_KIND,
            "deploy": server.deploy, "tool_cpus": sorted(TOOL_CPUS) if TOOL_CPUS else "all",
            "server_cpus": sorted(server.cpus) if server.cpus else "all", "wall_s": round(wall, 3),
            "start_epoch": t0, "end_epoch": t1, "tool_cpu_s": round(tool_cpu_s, 3) if tool_cpu_s is not None else None,
@@ -822,9 +824,12 @@ def main():
     ap.add_argument("--no-machine", action="store_true", help="no machine settings and no readiness gate (no sudo)")
     ap.add_argument("--no-energy", action="store_true", help="no Scaphandre (no sudo)")
     ap.add_argument("--keep-raw", action="store_true", help="keep Scaphandre's raw logs (they list every process)")
+    ap.add_argument("--server", help="the server's machine: local (default; ssh:user@host not supported yet)")
     ap.add_argument("--client", help="where the load tools run: local (default) or ssh:user@host (step 5)")
     ap.add_argument("--ssh-key", help="the SSH key for --client ssh:... (default: SSH's own)")
-    ap.add_argument("--server-host", help="the server's address as the client reaches it (default: localhost)")
+    ap.add_argument("--server-host", help="the server's address as the client reaches it (default: auto = found)")
+    ap.add_argument("--link", help="the network between server and client: auto (default, found) or what you "
+                    "expect (ethernet, thunderbolt, wifi, routed, container), checked against what is found")
     ap.add_argument("--tc66", metavar="PORT", help="the TC66 USB-C meter on this port (e.g. /dev/ttyACM0) as a third "
                     "meter; battery charging is off meanwhile (default: off)")
     a = ap.parse_args()
@@ -845,7 +850,8 @@ def main():
             "python_requests": int(exp["PYTHON_REQUESTS"]), "warmup_seconds": int(exp["WARMUP_SECONDS"]),
             "deploy": exp["DEPLOY"].split(), "system_cpus": exp["SYSTEM_CPUS"], "tool_cpus": exp["TOOL_CPUS"],
             "server_cpus": exp["SERVER_CPUS"], "tc66": exp["TC66"],
-            "client": exp["CLIENT"], "ssh_key": exp["SSH_KEY"], "server_host": exp["SERVER_HOST"]}
+            "server": exp["SERVER"], "client": exp["CLIENT"], "ssh_key": exp["SSH_KEY"],
+            "server_host": exp["SERVER_HOST"], "link": exp["LINK"]}
     for key, value in pick.items():      # the file's value unless the command line gives one
         if getattr(a, key) is None:
             setattr(a, key, value)
@@ -865,9 +871,16 @@ def main():
         raise SystemExit(f"unknown in {a.config}: {', '.join(unknown)}")
     global CLIENT, SSH_KEY, TOOL_URL
     CLIENT, SSH_KEY = a.client, a.ssh_key or None
-    TOOL_URL = f"http://{a.server_host}:{PORT}/"
+    if a.server != "local":              # the meters (sudo, RAPL) run on the server: a remote one needs a third
+        raise SystemExit(f"SERVER={a.server} is not supported yet: the server is the machine run.py runs on "
+                         "(SERVER=local)")   # machine to drive the runs, a later step
     if CLIENT != "local" and not (CLIENT.startswith("ssh:") and "@" in CLIENT):
         raise SystemExit(f"CLIENT must be local or ssh:user@host, not {CLIENT}")
+    if CLIENT == "local":
+        a.server_host = "localhost" if a.server_host == "auto" else a.server_host
+        if a.link not in ("auto", "local"):
+            say(f"WARNING: LINK={a.link}, but the client is this machine: no network between them")
+    TOOL_URL = f"http://{a.server_host}:{PORT}/"     # with an ssh client and auto: set by the network check
     global TOOL_CPUS, SYSTEM_CPUS, BURST_EVERY, CONN_RATE, OPEN_SECONDS
     BURST_EVERY, CONN_RATE, OPEN_SECONDS = a.burst_every_seconds, a.rates[0], int(exp["OPEN_SECONDS"])
     TOOL_CPUS, SYSTEM_CPUS, server_cpus = cpu_set(a.tool_cpus), cpu_set(a.system_cpus), cpu_set(a.server_cpus)
@@ -938,13 +951,21 @@ def main():
             subprocess.run(["sudo", PY, "tools/prepare_environment.py", "apply", *env_args(cfg), "--state", state],
                            cwd=ROOT, check=True)
             subprocess.run([PY, "tools/prepare_environment.py", "verify", *env_args(cfg)], cwd=ROOT, check=True)
-        if CLIENT.startswith("ssh:"):  # the client machine must answer before anything is measured
-            probe = CLIENTS["ssh"](CLIENT[4:], out, key=SSH_KEY)
-            check = subprocess.run(probe.ssh + ["-o", "ConnectTimeout=5", CLIENT[4:], "true"], capture_output=True,
-                                   text=True)
-            if check.returncode != 0:
-                raise SystemExit(f"the client {CLIENT[4:]} does not answer over SSH: {check.stderr.strip()}")
-            say(f"client {CLIENT[4:]} answers over SSH; the tools send to {TOOL_URL}")
+        if CLIENT.startswith("ssh:"):  # the client machine and the network, before anything is measured
+            global LINK_KIND
+            try:
+                net = network_check.check(CLIENT[4:], SSH_KEY)
+            except RuntimeError as e:
+                raise SystemExit(f"the client {CLIENT[4:]} does not answer over SSH: {e}")
+            if a.server_host == "auto":
+                a.server_host = net["server_host"]
+                TOOL_URL = f"http://{a.server_host}:{PORT}/"
+            net["tool_url"], LINK_KIND = TOOL_URL, net["link"]["kind"]
+            with open(os.path.join(out, "network.json"), "w") as fh:
+                json.dump(net, fh, indent=2)
+            say(network_check.summary(net) + f"; the tools send to {TOOL_URL}")
+            if a.link not in ("auto", LINK_KIND):
+                say(f"WARNING: LINK={a.link}, but the network check found {LINK_KIND}")
         if tc66_on:                  # before the settling, so the laptop settles with battery charging off
             global TC66_METER
             TC66_METER = METERS["tc66"](os.path.join(out, "tc66.txt"), a.tc66)
@@ -964,10 +985,18 @@ def main():
                                                text=True, check=True).stdout.split()[:2]
             say(f"resting state: {temp_ref} C, CPU {cpu_ref}%")
         boxes = [(name, deploy) for name in a.servers for deploy in a.deploy]
+        reached = set()                                       # deploys the client has reached the port of
         for rep in range(1, a.repeats + 1):                   # every repeat has all servers, in a new random order,
             for server_name, deploy in rng.sample(boxes, len(boxes)):   # so a slow drift of the laptop is not a server effect
                 say(f"{server_name} ({deploy}) repeat {rep}: starting {SERVERS[server_name]}")
                 server = Server(SERVERS[server_name], deploy, server_cpus)
+                if CLIENT.startswith("ssh:") and deploy not in reached:   # the client must reach the server's port
+                    why = network_check.reach(CLIENT[4:], SSH_KEY, a.server_host, PORT)
+                    if why:
+                        hint = (f"\n  a firewall on this machine may block it; e.g. allow the client with: sudo ufw "
+                                f"allow from {CLIENT[4:].rpartition('@')[2]} to any port {PORT}") if deploy == "native" else ""
+                        raise SystemExit(f"the client cannot reach {a.server_host}:{PORT} ({deploy} server): {why}{hint}")
+                    reached.add(deploy)
                 warm_up(warmup_tool(a.tools), a.rates[0], a.warmup_seconds, a.connections, out)
                 def measure(tool, target, label="", **extra):
                     nonlocal n
