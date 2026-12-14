@@ -193,8 +193,12 @@ print_section() {
     printf "\n${BLUE}=== %s ===${NC}\n" "$title"
 }
 
+# A load tool (LOAD_TOOL other than python, step 6c): its levels are rates (HTTP_RATES), also in quick runs
+bench_uses_load_tool() { [ "${CFG_LOAD_TOOL:-python}" != "python" ]; }
+
 bench_http_steps_per_container() {
-    if [[ $SUPER_QUICK_BENCH -eq 1 ]]; then echo ${#super_quick_http_requests[@]}
+    if bench_uses_load_tool; then echo ${#http_rates[@]}
+    elif [[ $SUPER_QUICK_BENCH -eq 1 ]]; then echo ${#super_quick_http_requests[@]}
     elif [[ $QUICK_BENCH -eq 1 ]]; then echo ${#quick_http_requests[@]}
     else echo ${#full_http_requests[@]}   # the config's HTTP_REQUESTS when one is used
     fi
@@ -685,6 +689,14 @@ if [ -n "${CONFIG_FILE:-}" ]; then
     export MEASURE_WARMUP_SECONDS="$CFG_WARMUP_SECONDS"
     # Workloads of full runs (defaults equal the built-in lists)
     read -r -a full_http_requests <<< "$CFG_HTTP_REQUESTS"
+    read -r -a http_rates <<< "$CFG_HTTP_RATES"
+    if bench_uses_load_tool; then
+        why=$("$PYTHON_PATH" -c 'import sys; sys.path.insert(0, "tools"); from plugins.workload import http; print(http.check_tool(sys.argv[1]))' "$CFG_LOAD_TOOL") || why="could not check $CFG_LOAD_TOOL"
+        if [ -n "$why" ]; then
+            echo -e "${RED}[ERROR]${NC} LOAD_TOOL=$CFG_LOAD_TOOL: $why"
+            exit 1
+        fi
+    fi
     read -r -a full_ws_burst_clients <<< "$CFG_WS_BURST_CLIENTS"
     read -r -a full_ws_burst_sizes <<< "$CFG_WS_BURST_SIZES_KB"
     read -r -a full_ws_burst_bursts <<< "$CFG_WS_BURST_BURSTS"
@@ -720,6 +732,7 @@ else
     CFG_ENV_BATTERY_CHARGING=unchanged; CFG_ENV_MIN_BATTERY_PERCENT=0
     CFG_ON_BATTERY=ignore
     CFG_HTTP_CONNECTION=reuse
+    CFG_LOAD_TOOL=python
 fi
 
 # Help/short-info check after option parsing (supports e.g. --bench PATH --help)
@@ -1333,7 +1346,9 @@ run_docker_tests() {
     local port_mapping=$(get_container_port_mapping "$image" "$host_port")
     local ntests=0
     local -a test_counts
-    if [[ $SUPER_QUICK_BENCH -eq 1 ]]; then
+    if bench_uses_load_tool; then
+        test_counts=("${http_rates[@]}")
+    elif [[ $SUPER_QUICK_BENCH -eq 1 ]]; then
         test_counts=("${super_quick_http_requests[@]}")
     elif [[ $QUICK_BENCH -eq 1 ]]; then
         test_counts=("${quick_http_requests[@]}")
@@ -1344,19 +1359,33 @@ run_docker_tests() {
     local idx=1
     for num_requests in "${test_counts[@]}"; do
         local csv_file="$RESULTS_DIR/$test_type/${image}.csv"
-        print_bench_progress "${image} | level ${idx}/${ntests} | ${num_requests} requests"
-        local worker_arg=()
-        if [ -n "$HTTP_MAX_WORKERS" ]; then
-            worker_arg=(--max_workers "$HTTP_MAX_WORKERS")
+        if bench_uses_load_tool; then
+            # num_requests is a rate here: the tool sends it for HTTP_SECONDS over HTTP_CONNECTIONS connections
+            print_bench_progress "${image} | level ${idx}/${ntests} | ${CFG_LOAD_TOOL} ${num_requests}/s for ${CFG_HTTP_SECONDS} s"
+            bench_measure ./tools/measure_docker.py \
+                --server_image "$image" \
+                --port_mapping "$port_mapping" \
+                --load_tool "$CFG_LOAD_TOOL" \
+                --rate "$num_requests" \
+                --seconds "$CFG_HTTP_SECONDS" \
+                --connections "$CFG_HTTP_CONNECTIONS" \
+                --output_csv "$csv_file" \
+                --measurement_type "$test_type"
+        else
+            print_bench_progress "${image} | level ${idx}/${ntests} | ${num_requests} requests"
+            local worker_arg=()
+            if [ -n "$HTTP_MAX_WORKERS" ]; then
+                worker_arg=(--max_workers "$HTTP_MAX_WORKERS")
+            fi
+            bench_measure ./tools/measure_docker.py \
+                --server_image "$image" \
+                --port_mapping "$port_mapping" \
+                --num_requests "$num_requests" \
+                --output_csv "$csv_file" \
+                --measurement_type "$test_type" \
+                --connection "$CFG_HTTP_CONNECTION" \
+                "${worker_arg[@]}"
         fi
-        bench_measure ./tools/measure_docker.py \
-            --server_image "$image" \
-            --port_mapping "$port_mapping" \
-            --num_requests "$num_requests" \
-            --output_csv "$csv_file" \
-            --measurement_type "$test_type" \
-            --connection "$CFG_HTTP_CONNECTION" \
-            "${worker_arg[@]}"
         if [ "${BENCH_MEASURE_QUIET:-1}" = "0" ]; then
             print_csv_summary "$csv_file"
         fi
@@ -1487,7 +1516,9 @@ csv.writer(sys.stdout).writerow([datetime.datetime.now(datetime.timezone.utc).is
 bench_write_plan() {
     [ -f "$RESULTS_DIR/plan.json" ] && return 0
     local -a levels
-    if [[ $SUPER_QUICK_BENCH -eq 1 ]]; then levels=("${super_quick_http_requests[@]}")
+    local seconds=null tool=python
+    if bench_uses_load_tool; then levels=("${http_rates[@]}"); seconds="$CFG_HTTP_SECONDS"; tool="$CFG_LOAD_TOOL"
+    elif [[ $SUPER_QUICK_BENCH -eq 1 ]]; then levels=("${super_quick_http_requests[@]}")
     elif [[ $QUICK_BENCH -eq 1 ]]; then levels=("${quick_http_requests[@]}")
     else levels=("${full_http_requests[@]}"); fi
     local ws=0 conc=0 pay=0 echo_steps=0
@@ -1508,7 +1539,7 @@ import json, sys
 json.dump({"name": "$(basename "${CONFIG_FILE%.config}")", "total": $BENCH_TOTAL_STEPS, "repeats": $CFG_REPEATS,
            "servers": {"static": ${#BENCH_PLAN_STATIC[@]}, "dynamic": ${#BENCH_PLAN_DYNAMIC[@]},
                        "websocket": ${#BENCH_PLAN_WEBSOCKET[@]}, "echo": ${#BENCH_PLAN_ECHO[@]}},
-           "http_levels": [$(IFS=,; echo "${levels[*]}")],
+           "http_levels": [$(IFS=,; echo "${levels[*]}")], "load_tool": "$tool", "http_seconds": $seconds,
            "ws_steps": {"websocket": $ws, "concurrency": $conc, "payload": $pay, "echo": $echo_steps}}, open(sys.argv[1], "w"), indent=1)
 PLAN
 }
@@ -1545,6 +1576,7 @@ bench_measure() {
         case "$prev" in
             --server_image) m_server="$a" ;;
             --num_requests) m_level="$a" ;;
+            --rate) m_level="$a/s" ;;
             --output_csv) m_csv="$a" ;;
             --measurement_type) m_type="$a" ;;
         esac

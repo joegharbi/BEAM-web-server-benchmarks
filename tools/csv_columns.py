@@ -38,10 +38,13 @@ IDLE = ["Idle Time (s)", "Container Idle Energy (J)", "Container Idle Avg Power 
 # Other meters next to Scaphandre (METERS), one block at the end so that the columns above never move
 OTHER_METERS = ["Host Energy, psys (J)", "Container Energy, psys (J)", "Energy Window Coverage, psys",
                 "Host Energy, TC66 (J)", "Energy Window Coverage, TC66"]
+# What sent the HTTP load (LOAD_TOOL, step 6c), at the very end: python = the framework's own client
+LOAD_TOOL = ["Load Tool", "Target Rate (req/s)", "Latency Corrected", "Latency p50 (ms)", "Latency p95 (ms)",
+             "Latency p99 (ms)", "Tool CPU (s)"]
 RUN_QUALITY = ["Warm-up (s)", "Waited Before Start (s)", "Waited Before Load (s)", "Ready Check", "Energy Samples",
                "Energy Sampling Step (ms)", "Energy Window Coverage", "Raw Log", "Server Processes"]
 
-HTTP_COLUMNS = RUN + HTTP_WORKLOAD + HTTP_PERFORMANCE + CONTAINER + HOST + IDLE + RUN_QUALITY + OTHER_METERS
+HTTP_COLUMNS = RUN + HTTP_WORKLOAD + HTTP_PERFORMANCE + CONTAINER + HOST + IDLE + RUN_QUALITY + OTHER_METERS + LOAD_TOOL
 WS_COLUMNS = RUN + WS_WORKLOAD + WS_PERFORMANCE + CONTAINER + HOST + IDLE + RUN_QUALITY + OTHER_METERS
 ECHO_COLUMNS = RUN + ECHO_WORKLOAD + ECHO_PERFORMANCE + CONTAINER + HOST + IDLE + RUN_QUALITY + OTHER_METERS
 

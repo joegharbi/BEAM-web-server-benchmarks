@@ -68,6 +68,7 @@ HTTP columns, WebSocket files the same with the WebSocket columns.
 | 5. Idle | Idle Time (s), Container Idle Energy (J), Container Idle Avg Power (W), Host Idle Avg Power (W) |
 | 6. How the run went | Warm-up (s), Waited Before Start (s), Waited Before Load (s), Ready Check, Energy Samples, Energy Sampling Step (ms), Energy Window Coverage, Raw Log, Server Processes |
 | 7. Other meters | Host Energy, psys (J), Container Energy, psys (J), Energy Window Coverage, psys, Host Energy, TC66 (J), Energy Window Coverage, TC66 |
+| 8. Load tool (HTTP only) | Load Tool, Target Rate (req/s), Latency Corrected, Latency p50 (ms), Latency p95 (ms), Latency p99 (ms), Tool CPU (s) |
 
 Files written by earlier releases use older names (for example `Total Energy (J)` for `Container Energy (J)`,
 `Num CPUs` for `Host CPUs`); the statistics and the graph window read them under the current names. The
@@ -95,6 +96,18 @@ cable (from outside the laptop, so it includes what psys does not see, such as t
 Host Energy, TC66 is that power over the load window, from `tc66_<time>.txt` in the results folder (one log per
 session, a reading every 0.5 s); coverage 0 = a gap of more than 2 s in its readings. It gives no server share.
 Empty when the meter is not in METERS, did not start, or in files written before these columns.
+
+**Load tool (LOAD_TOOL, HTTP only):** what sent the requests. `python` is the framework's own client (the
+published results): it sends Total Requests as fast as it can, and the other columns of this block stay empty. A
+load tool (oha, k6, k6-paced, vegeta, wrk2, pinned in `experiments/load-tools/bin`) sends Target Rate requests per
+second for HTTP_SECONDS over HTTP_CONNECTIONS kept-alive connections (written in HTTP Max Workers). Total Requests
+is then the plan (rate x seconds), so the repeats of a level group together; Successful and Failed Requests are
+what the tool counted, and Requests/s is what it reached. Latency p50/p95/p99 are the tool's own percentiles of
+the answered requests. Latency Corrected = True when the tool counts a late request's wait from when it should
+have been sent (oha, wrk2), False when from when it was sent (k6, k6-paced, vegeta); only the first shows what a
+user would wait when the server falls behind. Tool CPU is the tool's own CPU time over the load (it runs on the
+same laptop, so its energy is part of Host Energy, not of Container Energy). The tool's output files go to `raw/`
+with RAW_DATA=keep. Empty in files written before these columns.
 
 **Container CPU:** Total CPU (%*s, 100 = one core busy for one second) and Avg CPU are the server's CPU time
 over exactly the load window, from its cgroup's own counter (`cpu.stat` usage_usec, read at the start and end

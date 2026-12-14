@@ -1081,7 +1081,7 @@ class IdleAndWarmup(unittest.TestCase):
             self.assertIn(key, bench_config.SHORT)
             in_example = example.count(f"\n{key}=")
             self.assertEqual(in_example, 0 if key in bench_config.MACHINE_KEYS else 1, key)   # machine keys: profiles
-        self.assertLess(len(example.splitlines()), 110)                      # short: one line per setting
+        self.assertLess(len(example.splitlines()), 120)                      # short: one line per setting
 
     def test_generated_files_are_up_to_date(self):
         import bench_config
@@ -1606,6 +1606,12 @@ class WhatToMeasure(unittest.TestCase):
         self.assertIn("Static HTTP:     2 containers × 3 levels = 6", out)
         self.assertIn("Dynamic HTTP:    0 containers", out)
         self.assertIn("WS concurrency:  0 ×", out)
+
+    def test_load_tool_levels_are_its_rates(self):
+        # Step 6c: with a load tool the levels are HTTP_RATES (not HTTP_REQUESTS), also in quick runs
+        rc, out = self.run_until_plan("MEASURE=static\nSERVERS=st-a static:my-img\nHTTP_REQUESTS=1000 2000 3000\n"
+                                      "LOAD_TOOL=oha\nHTTP_RATES=1000 5000\n")
+        self.assertIn("Static HTTP:     2 containers × 2 levels = 4", out)
 
     def test_unknown_name_stops_before_anything(self):
         rc, out = self.run_until_plan("SERVERS=st-zzz\n")
@@ -4006,7 +4012,8 @@ class OtherMeters(unittest.TestCase):
 
     def test_new_columns_come_last(self):
         import csv_columns
-        for cols in (csv_columns.HTTP_COLUMNS, csv_columns.WS_COLUMNS, csv_columns.ECHO_COLUMNS):
+        http = csv_columns.HTTP_COLUMNS[:-len(csv_columns.LOAD_TOOL)]                       # 6c's block comes after
+        for cols in (http, csv_columns.WS_COLUMNS, csv_columns.ECHO_COLUMNS):
             self.assertEqual(cols[-len(csv_columns.OTHER_METERS):], csv_columns.OTHER_METERS)
             self.assertEqual(cols[:-len(csv_columns.OTHER_METERS)][-1], "Server Processes")   # as before 6b
         self.assertEqual(csv_columns.scope_of("Host Energy, psys (J)"), "Host")
@@ -4035,3 +4042,166 @@ class CommandLineSettings(unittest.TestCase):
             bench_config.with_settings(text, "METER=psys")             # unknown key
         with self.assertRaises(bench_config.ConfigError):
             bench_config.parse(bench_config.with_settings(text, "REPEATS=two"))
+
+
+from unittest import mock  # noqa: E402
+
+
+class LoadToolInCampaigns(unittest.TestCase):
+    """Step 6c: LOAD_TOOL sends the HTTP load with a load tool at fixed rates; python stays as it was."""
+
+    def setUp(self):
+        import http.server
+        import threading
+
+        class Ok(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, *a):
+                pass
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ok)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.srv.server_port}/"
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    @staticmethod
+    def args(**kw):
+        import argparse
+        a = dict(load_tool="oha", rate=50, seconds=2, connections=4, measurement_type="static", warmup_s=0,
+                 server_image="st-x", verbose=False)
+        a.update(kw)
+        return argparse.Namespace(**a)
+
+    def fake_generator(self, parsed):
+        """A load generator that writes `parsed` as its result and uses a little CPU."""
+        from plugins import loadgen
+
+        class Fake(loadgen.LoadGenerator):
+            name = "oha"
+            latency_corrected = True
+
+            def command(self, shape, level, seconds, conns, raw):
+                code = f"import json; sum(range(10**6)); json.dump({parsed!r}, open({raw + '.json'!r}, 'w'))"
+                return [sys.executable, "-c", code], None, None, None
+
+            def parse(self, raw):
+                return json.load(open(raw + ".json"))
+        return lambda name, url: Fake(loadgen.Context(url=url, bin_dir="", scripts_dir=""))
+
+    def test_config_settings(self):
+        import bench_config
+        c = bench_config.parse("")
+        self.assertEqual((c["LOAD_TOOL"], c["HTTP_SECONDS"], c["HTTP_CONNECTIONS"]), ("python", "60", "100"))
+        self.assertEqual(bench_config.parse("LOAD_TOOL=k6-paced\nHTTP_RATES=100 2000\n")["HTTP_RATES"], "100 2000")
+        for bad in ("LOAD_TOOL=ab\n", "HTTP_RATES=fast\n", "HTTP_SECONDS=0\n"):
+            with self.assertRaises(bench_config.ConfigError):
+                bench_config.parse(bad)
+
+    def test_columns_come_last_in_http_only(self):
+        import csv_columns
+        self.assertEqual(csv_columns.HTTP_COLUMNS[-len(csv_columns.LOAD_TOOL):], csv_columns.LOAD_TOOL)
+        self.assertNotIn("Load Tool", csv_columns.WS_COLUMNS)
+        import aggregate_repeats
+        self.assertIn("Target Rate (req/s)", aggregate_repeats.KEY_COLS)
+
+    def test_python_client_unchanged(self):
+        import plugins.workload.http as md
+        w = md.Plugin()
+        a = self.args(load_tool="python", num_requests=20, max_workers=4, connection="reuse")
+        w.run(a, self.url)
+        v = w.values(a, 1.0)
+        self.assertEqual((v["Total Requests"], v["Successful Requests"], v["Load Tool"]), (20, 20, "python"))
+        self.assertNotIn("Target Rate (req/s)", v)
+        self.assertEqual(w.repeat_args(a)[:2], ["--num_requests", "20"])
+
+    def test_tool_run_values(self):
+        import plugins.workload.http as md
+        parsed = {"ok": 98, "failed": 2, "seconds": 2.0, "p50_ms": 1.234567, "p95_ms": 2.5, "p99_ms": None}
+        w, a = md.Plugin(), self.args()
+        with mock.patch.object(md, "load_generator", self.fake_generator(parsed)), \
+                mock.patch.dict(os.environ, {"MEASURE_RAW_DIR": "", "MEASURE_RAW_DATA": ""}):
+            w.run(a, self.url)
+        v = w.values(a, 2.0)
+        self.assertEqual(v["Total Requests"], 100)                       # the plan: 50/s x 2 s, same in every repeat
+        self.assertEqual((v["Successful Requests"], v["Failed Requests"], v["Requests/s"]), (98, 2, 50.0))
+        self.assertEqual((v["Load Tool"], v["Target Rate (req/s)"], v["Latency Corrected"]), ("oha", 50, True))
+        self.assertEqual((v["Latency p50 (ms)"], v["Latency p99 (ms)"]), (1.235, ""))
+        self.assertGreater(v["Tool CPU (s)"], 0)
+        self.assertEqual(v["HTTP Max Workers"], "4")                     # the tool's connections
+        self.assertEqual(w.counts(), (98, 100))
+        self.assertEqual(w.repeat_args(a)[:4], ["--load_tool", "oha", "--rate", "50"])
+        self.assertEqual(w.index(a)["rate_per_s"], 50)
+
+    def test_raw_files_kept_or_deleted(self):
+        import plugins.workload.http as md
+        parsed = {"ok": 1, "failed": 0, "seconds": 1.0, "p50_ms": 1, "p95_ms": 1, "p99_ms": 1}
+        raw = tempfile.mkdtemp()
+        for mode, left in (("keep", 2), ("delete", 0)):              # .json and .err
+            with mock.patch.object(md, "load_generator", self.fake_generator(parsed)), \
+                    mock.patch.dict(os.environ, {"MEASURE_RAW_DIR": raw, "MEASURE_RAW_DATA": mode}):
+                md.Plugin().run(self.args(), self.url)
+            self.assertEqual(len(os.listdir(raw)), left, mode)
+            for f in os.listdir(raw):
+                os.remove(os.path.join(raw, f))
+
+    def test_unreadable_output_counts_all_as_failed(self):
+        import plugins.workload.http as md
+        from plugins import loadgen
+
+        class Broken(loadgen.LoadGenerator):
+            name, latency_corrected = "oha", True
+
+            def command(self, shape, level, seconds, conns, raw):
+                return [sys.executable, "-c", "import sys; sys.exit(3)"], None, None, None
+
+            def parse(self, raw):
+                return json.load(open(raw + ".json"))
+        import json
+        w, a = md.Plugin(), self.args()
+        with mock.patch.object(md, "load_generator", lambda n, u: Broken(loadgen.Context(url=u, bin_dir="", scripts_dir=""))), \
+                self.assertLogs(level="ERROR"):
+            w.run(a, self.url)
+        v = w.values(a, 2.0)
+        self.assertEqual((v["Successful Requests"], v["Failed Requests"]), (0, 100))
+
+    def test_rate_needed(self):
+        import plugins.workload.http as md
+        with self.assertRaises(SystemExit):
+            md.Plugin().describe(self.args(rate=None), self.url)
+
+    def test_check_tool(self):
+        import plugins.workload.http as md
+        self.assertEqual(md.check_tool("python"), "")
+        self.assertIn("unknown load tool", md.check_tool("ab"))
+        with mock.patch.object(md, "TOOLS_DIR", tempfile.mkdtemp()):
+            self.assertIn("install.sh", md.check_tool("oha"))
+
+    @unittest.skipUnless(os.path.exists(os.path.join(ROOT, "experiments", "load-tools", "bin", "oha")), "oha not installed")
+    def test_real_oha(self):
+        import plugins.workload.http as md
+        w, a = md.Plugin(), self.args(rate=100, seconds=2)
+        with mock.patch.dict(os.environ, {"MEASURE_RAW_DIR": "", "MEASURE_RAW_DATA": ""}):
+            w.run(a, self.url)
+        v = w.values(a, 2.0)
+        self.assertGreater(v["Successful Requests"], 150)
+        self.assertEqual(v["Failed Requests"], 0)
+        self.assertNotEqual(v["Latency p99 (ms)"], "")
+
+    def test_progress_with_rates(self):
+        import progress
+        plan = {"repeats": 1, "servers": {"static": 2}, "http_levels": [1000, 5000], "ws_steps": {}, "http_seconds": 60}
+        self.assertEqual(progress.planned(plan)[:2], [("static", "1000/s", 2), ("static", "5000/s", 2)])
+        left, _ = progress.remaining_seconds(plan, [])
+        self.assertEqual(left, 4 * (progress.PRIOR_OVERHEAD_S + 60))
+        done = [{"family": "static", "level": "1000/s", "duration": 100.0}]
+        self.assertEqual(progress.remaining_seconds(plan, done)[0], 3 * 100.0)
+        self.assertEqual(progress.level_text("static", "5000/s"), "5,000 req/s")

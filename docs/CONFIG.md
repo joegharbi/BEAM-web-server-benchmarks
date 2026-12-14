@@ -501,6 +501,45 @@ How the HTTP client uses TCP connections.
 | `reuse` | one kept-alive connection per worker, like browsers (recommended) |
 | `per-request` | a new connection for every request, as in the published results; fails above ~28,000 requests when the client runs out of ports |
 
+### `LOAD_TOOL`
+
+Default: `python`
+
+What sends the HTTP load of static and dynamic (docs/DESIGN_PLUGINS.md 4.1). python sends HTTP_REQUESTS requests per level as fast as it can; a load tool sends HTTP_RATES requests per second for HTTP_SECONDS over HTTP_CONNECTIONS connections and adds latency and its own CPU time (Load Tool columns of the CSV). The tools are the pinned ones of experiments/load-tools (install.sh). They run on this machine.
+
+| Option | Meaning |
+|---|---|
+| `python` | the framework's own client, as in the published results (at most about 800 req/s) |
+| `oha` | a fixed rate; latency counted from when a request should have gone (recommended) |
+| `k6` | a fixed rate; latency from when a request went |
+| `k6-paced` | k6 with one request per connection at a time |
+| `vegeta` | a fixed rate; latency from when a request went |
+| `wrk2` | a fixed rate; latency counted from when a request should have gone |
+
+### `HTTP_RATES`
+
+Default: `1000 5000 10000`
+
+Load levels of a load tool (LOAD_TOOL other than python), measured in this order.
+
+Unit: requests per second, separated by spaces
+
+### `HTTP_SECONDS`
+
+Default: `60`
+
+How long a load tool sends at each rate. Total Requests in the CSV = rate x seconds (the plan).
+
+Unit: seconds
+
+### `HTTP_CONNECTIONS`
+
+Default: `100`
+
+How many kept-alive connections a load tool uses (written in HTTP Max Workers).
+
+Unit: connections
+
 ### `METERS`
 
 Default: `scaphandre psys`

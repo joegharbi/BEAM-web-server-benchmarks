@@ -122,7 +122,8 @@ def planned(plan):
     rep = plan["repeats"]
     for fam in HTTP:
         n = plan["servers"].get(fam, 0)
-        out += [(fam, str(lv), n * rep) for lv in plan["http_levels"]] if n else []
+        unit = "/s" if plan.get("http_seconds") else ""      # a load tool's levels are rates (step 6c)
+        out += [(fam, f"{lv}{unit}", n * rep) for lv in plan["http_levels"]] if n else []
     for fam in WS:
         n = plan["servers"].get(SERVER_GROUP[fam], 0)
         steps = plan["ws_steps"].get(fam, 0)
@@ -158,8 +159,17 @@ def model(rows):
     return (lambda req: a + b * req), (lambda fam: ws_means.get(fam, ws_all)), measured
 
 
+def timed_estimate(plan, rows):
+    """A load tool's run lasts its seconds at any rate: the mean of the finished ones, or overhead + seconds."""
+    done = [r["duration"] for r in rows if r["family"] in HTTP and r["level"].endswith("/s")]
+    return statistics.mean(done) if done else PRIOR_OVERHEAD_S + plan["http_seconds"]
+
+
 def remaining_seconds(plan, rows):
     http_est, ws_est, measured = model(rows)
+    if plan.get("http_seconds"):
+        timed = timed_estimate(plan, rows)
+        http_est = lambda _level: timed      # noqa: E731
     done = {}
     for r in rows:
         k = (r["family"], r["level"] if r["family"] in HTTP else "*")
@@ -167,7 +177,7 @@ def remaining_seconds(plan, rows):
     left = 0.0
     for fam, level, count in planned(plan):
         n = max(0, count - done.get((fam, level), 0))
-        left += n * (http_est(float(level)) if fam in HTTP else ws_est(fam))
+        left += n * (http_est(float(level.rstrip("/s"))) if fam in HTTP else ws_est(fam))
     return left, measured
 
 
@@ -220,6 +230,8 @@ def last_result(row):
 def level_text(family, level):
     if family in HTTP and level.isdigit():
         return f"{int(level):,} requests"
+    if family in HTTP and level.endswith("/s") and level[:-2].isdigit():
+        return f"{int(level[:-2]):,} req/s"
     return level.replace("_", " ")
 
 

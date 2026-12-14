@@ -55,7 +55,7 @@ def t95(df):
 KEY_COLS = ["Container Name", "Variant", "Deploy", "Type", "Test Type", "Total Requests", "HTTP Max Workers",
             "HTTP Connection Mode", "Pattern", "Num Clients", "Message Size (KB)",
             "Rate (msg/s)", "Bursts", "Interval (s)", "Duration (s)", "Message Size (B)", "Spacing (s)", "Rounds",
-            "Messages per Client", "Energy Sampling Step (ms)"]
+            "Messages per Client", "Energy Sampling Step (ms)", "Load Tool", "Target Rate (req/s)"]
 
 
 def is_number(s):

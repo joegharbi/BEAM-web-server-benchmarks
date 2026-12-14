@@ -212,6 +212,10 @@ Raw logs stay local (they describe the machine); only trimmed data is published.
 | 5d | Before the runs, each chosen tool must start on the client as here; the client's versions go into `tools.txt`. | a client without OpenSSL and requests is refused before any run | done |
 | 5e | The second machine, when it is here. | the same server measured with one machine and with two | waits |
 | 6 | The HTTP and WebSocket campaigns run on the new core (meters, profiles); the old path is kept until a campaign result is reproduced. | one campaign config reproduced | |
+| 6a | A reference measurement (`campaigns/check/reference.config`, quiet machine, 2026-12-14). | numbers to compare every later step with | done |
+| 6b | Other meters in campaigns: METERS=scaphandre psys tc66 (own CSV columns at the end). | containers as in 6a; psys = Scaphandre on the laptop | done |
+| 6c | Load tools in campaigns: LOAD_TOOL, HTTP_RATES, HTTP_SECONDS, HTTP_CONNECTIONS (Load tool CSV columns); settings on the command line (SET). | python as in 6a; oha holds 1000 and 5000/s | built, check waits |
+| 6d–6f | The ssh client in campaigns; profiles; one paper campaign reproduced. | | |
 
 Steps 1 to 5d need only the laptop. Each step is agreed before it starts.
 

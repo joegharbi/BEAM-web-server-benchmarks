@@ -50,6 +50,14 @@ SHUFFLE_SEED=
 HTTP_MAX_WORKERS=100
 # reuse = one kept-alive connection per worker, per-request = a new one each time
 HTTP_CONNECTION=reuse
+# what sends the HTTP load: python | oha | k6 | k6-paced | vegeta | wrk2
+LOAD_TOOL=python
+# a load tool's levels (requests per second)
+HTTP_RATES=1000 5000 10000
+# a load tool's seconds per level
+HTTP_SECONDS=60
+# a load tool's connections
+HTTP_CONNECTIONS=100
 # energy meters of every run, Scaphandre first: scaphandre [psys] [tc66]
 METERS=scaphandre psys
 # serial port of the TC66 meter (METERS with tc66)

@@ -543,6 +543,24 @@ SCHEMA = {
         options={"reuse": "one kept-alive connection per worker, like browsers (recommended)",
                  "per-request": "a new connection for every request, as in the published results;\n"
                                 "#                fails above ~28,000 requests when the client runs out of ports"}),
+    "LOAD_TOOL": dict(default="python", check=_choice("python", "oha", "k6", "k6-paced", "vegeta", "wrk2"),
+        help="What sends the HTTP load of static and dynamic (docs/DESIGN_PLUGINS.md 4.1). python sends HTTP_REQUESTS\n"
+             "requests per level as fast as it can; a load tool sends HTTP_RATES requests per second for HTTP_SECONDS\n"
+             "over HTTP_CONNECTIONS connections and adds latency and its own CPU time (Load Tool columns of the CSV).\n"
+             "The tools are the pinned ones of experiments/load-tools (install.sh). They run on this machine.",
+        options={"python": "the framework's own client, as in the published results (at most about 800 req/s)",
+                 "oha": "a fixed rate; latency counted from when a request should have gone (recommended)",
+                 "k6": "a fixed rate; latency from when a request went",
+                 "k6-paced": "k6 with one request per connection at a time",
+                 "vegeta": "a fixed rate; latency from when a request went",
+                 "wrk2": "a fixed rate; latency counted from when a request should have gone"}),
+    "HTTP_RATES": dict(default="1000 5000 10000", check=_list(_int(1), "rate"),
+        unit="requests per second, separated by spaces",
+        help="Load levels of a load tool (LOAD_TOOL other than python), measured in this order."),
+    "HTTP_SECONDS": dict(default="60", check=_int(1), unit="seconds",
+        help="How long a load tool sends at each rate. Total Requests in the CSV = rate x seconds (the plan)."),
+    "HTTP_CONNECTIONS": dict(default="100", check=_int(1), unit="connections",
+        help="How many kept-alive connections a load tool uses (written in HTTP Max Workers)."),
     "METERS": dict(default="scaphandre psys", check=_meters, unit="meter names, Scaphandre first",
         help="The energy meters of every run (docs/DESIGN_PLUGINS.md 4.3). Scaphandre fills the Container and Host\n"
              "Energy columns as before. Each other meter adds its own columns at the end of the CSV:\n"
@@ -766,6 +784,10 @@ SHORT = {
     "ECHO_SIZES_BYTES": "echo tests: message sizes (bytes)",
     "HTTP_MAX_WORKERS": "parallel HTTP requests (threads), or system",
     "HTTP_CONNECTION": "reuse = one kept-alive connection per worker, per-request = a new one each time",
+    "LOAD_TOOL": "what sends the HTTP load: python | oha | k6 | k6-paced | vegeta | wrk2",
+    "HTTP_RATES": "a load tool's levels (requests per second)",
+    "HTTP_SECONDS": "a load tool's seconds per level",
+    "HTTP_CONNECTIONS": "a load tool's connections",
     "METERS": "energy meters of every run, Scaphandre first: scaphandre [psys] [tc66]",
     "TC66_PORT": "serial port of the TC66 meter (METERS with tc66)",
     "SCAPH_STEP_MS": "Scaphandre sampling step (ms)",
@@ -780,7 +802,8 @@ EXAMPLE_LAYOUT = [
     ("How much", ["REPEATS", "HTTP_REQUESTS", "IDLE_SECONDS", "WARMUP_SECONDS"]),
     ("Failures and raw data", ["FAILURES_STOP_AFTER", "RAW_DATA", "NATIVE_COPIES"]),
     ("Order of the runs", ["SHUFFLE", "SHUFFLE_SEED"]),
-    ("Load and energy measurement", ["HTTP_MAX_WORKERS", "HTTP_CONNECTION", "METERS", "TC66_PORT", "SCAPH_STEP_MS"]),
+    ("Load and energy measurement", ["HTTP_MAX_WORKERS", "HTTP_CONNECTION", "LOAD_TOOL", "HTTP_RATES", "HTTP_SECONDS",
+                                     "HTTP_CONNECTIONS", "METERS", "TC66_PORT", "SCAPH_STEP_MS"]),
     ("WebSocket workloads (full runs; --quick and --super-quick keep their short lists)",
      ["WS_BURST_CLIENTS", "WS_BURST_SIZES_KB", "WS_BURST_BURSTS", "WS_BURST_INTERVAL_SECONDS",
       "WS_STREAM_CLIENTS", "WS_STREAM_SIZES_KB", "WS_STREAM_RATE_PER_SECOND", "WS_STREAM_DURATION_SECONDS",
