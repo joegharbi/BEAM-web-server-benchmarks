@@ -9,6 +9,8 @@ VENV_PATH = $(VENV_NAME)/bin/activate
 BENCH_DIR ?= benchmarks
 # Optional benchmark config: make run CONFIG=bench.config (see bench.config.example)
 CONFIG_ARG = $(if $(CONFIG),--config $(CONFIG),)
+# SET="KEY=VALUE KEY2=VALUE": settings that win over the CONFIG file for this run (checked like the file)
+SET_ARG = $(if $(SET),--set '$(SET)',)
 
 .PHONY: help install clean-build clean-repo clean-results clean-benchmarks clean-env clean-nuclear build run setup graph validate check-health build-test-run run-single run-single-super-quick clean-all clean-build-run clean-all-build-run test tidy index
 
@@ -128,7 +130,7 @@ run: check-env ## Run all benchmarks (log: run plan, [PROGRESS] lines, tail -f l
 	@for v in ./*/bin/activate; do \
 		if [ -f "$$v" ]; then . "$$v"; break; fi; \
 	done; \
-	BENCHMARKS_DIR="$(BENCH_DIR)" bash scripts/make_with_sudo_keepalive.sh bash scripts/run_benchmarks.sh $(CONFIG_ARG)
+	BENCHMARKS_DIR="$(BENCH_DIR)" bash scripts/make_with_sudo_keepalive.sh bash scripts/run_benchmarks.sh $(CONFIG_ARG) $(SET_ARG)
 
 resume: check-env ## Continue an unfinished measurement (the newest one, or RESUME=results/<folder>)
 	@R="$(RESUME)"; \
@@ -330,6 +332,7 @@ help:  ## Show this help message
 	@printf "  %-22s %s\n" "example" "make run BENCH_DIR=benchmarks"
 	@printf "  %-22s %s\n" "example" "make run HTTP_MAX_WORKERS=70  # default is 100; HTTP only"
 	@printf "  %-22s %s\n" "example" "make run CONFIG=bench.config  # repeats, rest, machine settings (see bench.config.example)"
+	@printf "  %-22s %s\n" "example" "make run CONFIG=bench.config SET=\"REPEATS=1 METERS=scaphandre psys tc66\"  # settings that win over the file, this run only"
 	@printf "  %-22s %s\n" "example" "make resume [RESUME=results/<folder>]  # continue an interrupted measurement (default: the newest)"
 	@printf "  %-22s %s\n" "example" "make reproduce FROM=results/<folder>  # measure an earlier measurement again, new folder"
 	@printf "  %-22s %s\n" "example" "make run HTTP_MAX_WORKERS=system  # override to Python default (None)"

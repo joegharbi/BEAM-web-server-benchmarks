@@ -12,6 +12,8 @@ HTTP_REQUESTS=1000 20000 80000
 
 Values come from the built-in defaults, then the machine profile (`configs/machine/<name>.config`), then the measurement file, which can override any setting. Every value actually used is written to `bench.config.resolved` in the results folder.
 
+Settings given on the command line win over the file, for that run only, and are checked the same way: `make run CONFIG=my.config SET="REPEATS=1 METERS=scaphandre psys tc66"` (a value runs until the next `KEY=`, so it may contain spaces). The run keeps the file with them merged in, marked, as its `bench.config`, so `make resume` continues with them.
+
 | Profile | For |
 |---|---|
 | `minimal` | A machine you control, left alone while it measures: CPU at a fixed speed, turbo off, other containers stopped, screen at 1%, keyboard light, Wi-Fi and Bluetooth off |

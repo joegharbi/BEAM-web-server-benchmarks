@@ -4011,3 +4011,27 @@ class OtherMeters(unittest.TestCase):
             self.assertEqual(cols[:-len(csv_columns.OTHER_METERS)][-1], "Server Processes")   # as before 6b
         self.assertEqual(csv_columns.scope_of("Host Energy, psys (J)"), "Host")
         self.assertEqual(csv_columns.scope_of("Container Energy, psys (J)"), "Container")
+
+
+class CommandLineSettings(unittest.TestCase):
+    """make run CONFIG=... SET="KEY=VALUE ...": settings that win over the file for one run."""
+
+    def test_split_values_with_spaces(self):
+        import bench_config
+        self.assertEqual(bench_config.split_settings("METERS=scaphandre psys tc66 REPEATS=1"),
+                         [("METERS", "scaphandre psys tc66"), ("REPEATS", "1")])
+        self.assertEqual(bench_config.split_settings("  "), [])
+        with self.assertRaises(bench_config.ConfigError):
+            bench_config.split_settings("hello")
+
+    def test_merged_file_wins_and_is_checked(self):
+        import bench_config
+        text = "REPEATS=5\nMETERS=scaphandre\nHTTP_REQUESTS=20000\n"
+        merged = bench_config.with_settings(text, "REPEATS=1 METERS=scaphandre psys")
+        self.assertEqual(merged.count("REPEATS="), 1)
+        cfg = bench_config.parse(merged)
+        self.assertEqual((cfg["REPEATS"], cfg["METERS"], cfg["HTTP_REQUESTS"]), ("1", "scaphandre psys", "20000"))
+        with self.assertRaises(bench_config.ConfigError):
+            bench_config.with_settings(text, "METER=psys")             # unknown key
+        with self.assertRaises(bench_config.ConfigError):
+            bench_config.parse(bench_config.with_settings(text, "REPEATS=two"))

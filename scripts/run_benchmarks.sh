@@ -610,6 +610,7 @@ echo "Logging to $LOG_FILE"
 exec > >(trap '' INT TERM; exec tee -a "$LOG_FILE") 2>&1
 
 QUICK_BENCH=0
+BENCH_SET=""
 SUPER_QUICK_BENCH=0
 args=()
 while [[ $# -gt 0 ]]; do
@@ -620,6 +621,10 @@ while [[ $# -gt 0 ]]; do
     elif [[ "$arg" == "--super-quick" ]]; then
         SUPER_QUICK_BENCH=1
         shift
+    elif [[ "$arg" == "--set" ]]; then
+        # Settings that win over the config file for this run (make run CONFIG=... SET="KEY=VALUE ...")
+        BENCH_SET="${BENCH_SET:-} ${2:-}"
+        shift 2
     elif [[ "$arg" == "--config" ]]; then
         if [[ -z "${2:-}" ]]; then
             echo -e "${RED}[ERROR]${NC} --config requires a file argument"
@@ -648,6 +653,10 @@ while [[ $# -gt 0 ]]; do
     fi
 done
 set -- "${args[@]}"
+if [ -n "${BENCH_SET// /}" ] && [ -z "${CONFIG_FILE:-}" ]; then
+    echo -e "${RED}[ERROR]${NC} SET=... changes settings of a config file: give CONFIG=... too"
+    exit 1
+fi
 
 # Benchmark configuration (--config FILE). Without a config the run behaves as before:
 # one pass, no rest between measurements, machine settings left unchanged.
@@ -656,7 +665,8 @@ if [ -n "${CONFIG_FILE:-}" ]; then
         echo -e "${RED}[ERROR]${NC} Config file not found: $CONFIG_FILE"
         exit 1
     fi
-    cfg_out=$("$PYTHON_PATH" ./tools/bench_config.py "$CONFIG_FILE") || exit 1
+    cfg_out=$("$PYTHON_PATH" ./tools/bench_config.py "$CONFIG_FILE" --set "${BENCH_SET:-}") || exit 1
+    [ -n "${BENCH_SET// /}" ] && echo -e "${BLUE}[INFO]${NC} Settings from the command line (they win over $CONFIG_FILE):${BENCH_SET}"
     eval "$cfg_out"
     if [ "$CFG_HTTP_MAX_WORKERS" = "system" ]; then HTTP_MAX_WORKERS=""; else HTTP_MAX_WORKERS="$CFG_HTTP_MAX_WORKERS"; fi
     export MEASURE_SCAPH_STEP_MS="$CFG_SCAPH_STEP_MS"
@@ -2031,11 +2041,12 @@ main() {
         print_status "INFO" "Resuming $RESUME_DIR: measurements in progress.txt are skipped"
         echo "resumed: $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$RESULTS_DIR/schedule.txt"
     elif [ -n "${CONFIG_FILE:-}" ]; then
-        cp "$CONFIG_FILE" "$RESULTS_DIR/bench.config"
+        # The config as used: with the command-line settings merged in (marked), so a resume continues with them
+        "$PYTHON_PATH" ./tools/bench_config.py --merge "$CONFIG_FILE" --set "${BENCH_SET:-}" > "$RESULTS_DIR/bench.config"
         # The machine profile it used (MACHINE=...), kept so a resume uses exactly this one
         [ -n "${BENCH_MACHINE_FILE:-}" ] && cp "$BENCH_MACHINE_FILE" "$RESULTS_DIR/machine.config"
         # Every key with the value actually used (defaults, machine profile and the drawn seed included)
-        { echo "# Values used by this measurement (defaults, machine profile ${BENCH_MACHINE_FILE:-none} and $CONFIG_FILE)"
+        { echo "# Values used by this measurement (defaults, machine profile ${BENCH_MACHINE_FILE:-none} and $CONFIG_FILE${BENCH_SET:+, command line:$BENCH_SET})"
           printf '%s\n' "$cfg_out" | grep '^CFG_' | sed 's/^CFG_//'; } > "$RESULTS_DIR/bench.config.resolved"
     fi
     "$PYTHON_PATH" ./tools/run_metadata.py "$meta_phase" "$RESULTS_DIR" \

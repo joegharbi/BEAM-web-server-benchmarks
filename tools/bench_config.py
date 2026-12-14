@@ -13,8 +13,14 @@ Two layers: a measurement file (what to measure, and how much) names a machine p
 MACHINE=minimal (how the machine is prepared: configs/machine/minimal.config). Values come from
 the defaults, then the machine profile, then the measurement file, which can override anything.
 
+Settings given on the command line (make run CONFIG=... SET="METERS=scaphandre psys tc66 REPEATS=1") win over the
+file, for that run only; they are checked the same way. The run keeps the file with them merged in (marked) as its
+bench.config, so a resume continues with them.
+
 Usage:
   python3 tools/bench_config.py bench.config        # checked shell assignments
+  python3 tools/bench_config.py bench.config --set "KEY=VALUE KEY2=VALUE 2"   # the same, with settings that win
+  python3 tools/bench_config.py --merge bench.config --set "..."              # the file with them merged in
   python3 tools/bench_config.py --example           # the short example measurement file
   python3 tools/bench_config.py --docs              # docs/CONFIG.md: every setting explained
 """
@@ -624,6 +630,35 @@ def parse(text, machine_text=""):
     return cfg
 
 
+def split_settings(text):
+    """'METERS=scaphandre psys REPEATS=1' -> [("METERS", "scaphandre psys"), ("REPEATS", "1")]: a value runs until
+    the next KEY= (so it may contain spaces). Raises ConfigError for text that is not KEY=VALUE."""
+    text = text.strip()
+    if not text:
+        return []
+    if not re.match(r"[A-Z][A-Z0-9_]*=", text):
+        raise ConfigError(f"command-line settings must be KEY=VALUE, got '{text}'")
+    parts = re.split(r"\s+(?=[A-Z][A-Z0-9_]*=)", text)
+    return [tuple(x.strip() for x in p.split("=", 1)) for p in parts]
+
+
+def with_settings(text, settings):
+    """The file's text with command-line settings merged in: each one replaces the file's line for its key (or is
+    added), marked as coming from the command line. Unknown keys are errors, as in the file."""
+    pairs = split_settings(settings) if isinstance(settings, str) else list(settings)
+    unknown = [k for k, _ in pairs if k not in SCHEMA]
+    if unknown:
+        hints = [difflib.get_close_matches(k, SCHEMA, n=1) for k in unknown]
+        raise ConfigError("\n".join(f"command line: unknown key '{k}'" + (f" (did you mean {h[0]}?)" if h else "")
+                                     for k, h in zip(unknown, hints)))
+    keys = {k for k, _ in pairs}
+    kept = [line for line in text.splitlines()
+            if not (("=" in line) and not line.strip().startswith("#") and line.split("=", 1)[0].strip() in keys)]
+    added = [f"{k}={v}" for k, v in pairs]
+    return "\n".join(kept).rstrip("\n") + "\n# From the command line (SET=...), for this measurement:\n" + \
+        "\n".join(added) + "\n"
+
+
 def machine_file(machine, config_path):
     """The profile file MACHINE refers to ("" for none). BENCH_MACHINE_FILE (set when resuming) wins:
     a resumed measurement uses the copy kept in its results folder."""
@@ -638,10 +673,13 @@ def machine_file(machine, config_path):
     return os.path.join(PROFILES_DIR, f"{machine}.config")
 
 
-def load(path):
-    """Read the measurement file at `path` and its machine profile; returns (cfg, profile path)."""
+def load(path, settings=""):
+    """Read the measurement file at `path` (with command-line `settings` merged in) and its machine profile; returns
+    (cfg, profile path)."""
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
+    if settings and settings.strip():
+        text = with_settings(text, settings)
     seen, _ = _read(text)
     machine = seen["MACHINE"][1] if "MACHINE" in seen else SCHEMA["MACHINE"]["default"]
     profile = machine_file(machine, path)
@@ -790,6 +828,10 @@ def docs():
            "Values come from the built-in defaults, then the machine profile (`configs/machine/<name>.config`), "
            "then the measurement file, which can override any setting. Every value actually used is written to "
            "`bench.config.resolved` in the results folder.", "",
+           "Settings given on the command line win over the file, for that run only, and are checked the same way: "
+           "`make run CONFIG=my.config SET=\"REPEATS=1 METERS=scaphandre psys tc66\"` (a value runs until the next "
+           "`KEY=`, so it may contain spaces). The run keeps the file with them merged in, marked, as its "
+           "`bench.config`, so `make resume` continues with them.", "",
            "| Profile | For |", "|---|---|",
            "| `minimal` | A machine you control, left alone while it measures: CPU at a fixed speed, turbo off, other "
            "containers stopped, screen at 1%, keyboard light, Wi-Fi and Bluetooth off |",
@@ -818,6 +860,24 @@ def docs():
 
 
 def main():
+    settings = ""
+    if "--set" in sys.argv:                   # --set "KEY=VALUE ..." (may be given more than once)
+        args, i = [], 1
+        while i < len(sys.argv):
+            if sys.argv[i] == "--set" and i + 1 < len(sys.argv):
+                settings += " " + sys.argv[i + 1]
+                i += 2
+            else:
+                args.append(sys.argv[i])
+                i += 1
+        sys.argv = [sys.argv[0]] + args
+    if len(sys.argv) == 3 and sys.argv[1] == "--merge":
+        try:
+            with open(sys.argv[2], encoding="utf-8") as fh:
+                print(with_settings(fh.read(), settings) if settings.strip() else fh.read(), end="")
+        except ConfigError as e:
+            sys.exit(f"Config: {e}")
+        return
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     if sys.argv[1] == "--example":
@@ -827,7 +887,7 @@ def main():
         print(docs(), end="")
         return
     try:
-        cfg, profile = load(sys.argv[1])
+        cfg, profile = load(sys.argv[1], settings)
     except OSError as e:
         sys.exit(f"Config: cannot read {sys.argv[1]}: {e}")
     except ConfigError as e:
