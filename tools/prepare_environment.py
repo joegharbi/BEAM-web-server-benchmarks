@@ -237,8 +237,10 @@ def do_apply(args):
         print("Turbo: not available, skipped")
 
     if args.cpu_speed != "unchanged":
-        set_cpu_speed(None if args.cpu_speed == "max" else int(args.cpu_speed), state["files"],
-                      before=limits_before)
+        # max = the speed every run then expects (with turbo off the rated speed from the CPU's name), never the
+        # limit of this moment: a firmware cap (lap sensor) lowers that for minutes, and fixing the CPU there
+        # would keep it capped after the cap is gone (14 Dec 2026: fixed at 800 MHz, the runs waited for 1800)
+        set_cpu_speed(cpu_speed_target(args.cpu_speed), state["files"], before=limits_before)
 
     if args.power_profile != "unchanged":
         set_power_profile(args.power_profile, state)
@@ -288,6 +290,15 @@ def do_apply(args):
 
 
 CPUFREQ_GLOB = "/sys/devices/system/cpu/cpu*/cpufreq"
+
+
+def cpu_speed_target(value):
+    """ENV_CPU_SPEED as MHz to fix: a number as given; max = the speed the runs expect (run_metadata
+    expected_cpu_speed: with turbo off the rated speed from the CPU's name). None: the hardware maximum of now
+    (only when no expected speed is known)."""
+    if value != "max":
+        return int(value)
+    return _profiles().expected_cpu_speed()[0] or None
 
 
 def set_cpu_speed(mhz, saved, glob_pattern=CPUFREQ_GLOB, before=None):

@@ -3193,6 +3193,21 @@ class CpuSpeedGuard(unittest.TestCase):
 class SetCpuSpeed(unittest.TestCase):
     """ENV_CPU_SPEED: every core fixed at one speed (lowest = highest), saved, verified and restored."""
 
+    def test_max_is_the_expected_speed_not_the_cap_of_now(self):
+        # 14 Dec 2026: the lap sensor capped the CPU at 800 MHz; max fixed it there, and the runs waited for 1800
+        import prepare_environment as pe
+        import run_metadata
+        from unittest import mock
+        with mock.patch.object(run_metadata, "expected_cpu_speed", lambda set_speed=None: (1800, "rated")):
+            self.assertEqual(pe.cpu_speed_target("max"), 1800)
+        with mock.patch.object(run_metadata, "expected_cpu_speed", lambda set_speed=None: (None, "")):
+            self.assertIsNone(pe.cpu_speed_target("max"))                 # unknown: the hardware maximum
+        self.assertEqual(pe.cpu_speed_target("1200"), 1200)
+        d, pattern = self.cores(top="800000", hw="800000")                 # capped now; the kernel keeps 1800
+        pe.set_cpu_speed(1800, {}, pattern)
+        with open(os.path.join(d, "cpu0", "cpufreq", "scaling_max_freq")) as fh:
+            self.assertEqual(fh.read(), "1800000")
+
     def cores(self, low="400000", top="1800000", hw="1800000", n=2):
         d = tempfile.mkdtemp()
         for i in range(n):
