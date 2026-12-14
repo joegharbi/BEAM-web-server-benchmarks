@@ -6,6 +6,8 @@ reading, until stopped. While it runs, battery charging is off (charge_behaviour
 cannot start charging and add to the reading; it is set back when the helper ends (also on SIGTERM / Ctrl-C).
 
     sudo python3 tools/tc66.py OUTPUT_FILE [PORT]          (PORT: default /dev/ttyACM0)
+    sudo python3 tools/tc66.py --show [SECONDS] [PORT]     live readings on the screen, nothing changed or saved
+                                                           (a check of the switches: see below)
 
 Protocol from TheHWcave/TC66 (TC66C.py, MIT licence) and https://sigrok.org/wiki/RDTech_TC66C: serial 115200 8N2,
 "getva" asks for one reading, the answer is 192 bytes AES-ECB with a fixed key. Same reading as
@@ -14,6 +16,8 @@ Lines: "<unix time> <volts> <amps> <watts> <TC66's own energy counter, mWh>"; fi
 Switches on the meter (from 14 Dec 2026): PD off (no trigger: charger and laptop agree on the voltage themselves) and
 PWR off (the meter runs from its data cable, not from the cable it measures, so its own use is not in the reading).
 The earlier TC66 runs (experiments/tc66-check, step 4, the idle overhead check) did not record the PWR position.
+The meter does not report its switches over USB; their effect shows with --show: charger on the meter, laptop
+unplugged from it: PWR off reads 0.000 A, PWR on reads the meter's own use (about 0.02 A).
 """
 import os
 import signal
@@ -57,7 +61,22 @@ def _choice(text):
     return next((w.strip("[]") for w in text.split() if w.startswith("[")), None)
 
 
+def show(seconds=10, port="/dev/ttyACM0"):
+    """Live readings every 0.5 s for `seconds`; nothing is changed or saved."""
+    meter = TC66(port)
+    print("   time     volts    amps    watts")
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < seconds:
+        r = meter.read()
+        if r is not None:
+            print(f"{time.monotonic() - t0:7.1f} {r[0]:9.3f} {r[1]:7.3f} {r[2]:8.3f}", flush=True)
+        time.sleep(STEP_S)
+
+
 def main():
+    if sys.argv[1] == "--show":
+        show(float(sys.argv[2]) if len(sys.argv) > 2 else 10, sys.argv[3] if len(sys.argv) > 3 else "/dev/ttyACM0")
+        return
     out_path = sys.argv[1]
     port = sys.argv[2] if len(sys.argv) > 2 else "/dev/ttyACM0"
     meter = TC66(port)
