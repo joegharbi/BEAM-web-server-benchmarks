@@ -1,0 +1,42 @@
+#!/bin/sh
+# The client box: a pretend second machine for the load tools, as a container on this laptop (design note step 5).
+#
+#   experiments/load-tools/client-box/box.sh up       build and start it; prints the run.py options to use
+#   experiments/load-tools/client-box/box.sh down     stop and remove it, and its network
+#
+# Own network (wseb-client, 172.31.250.0/24): the box is 172.31.250.2, the laptop 172.31.250.1. CPUs 1 and 5 (the
+# tool CPUs). SSH key in ~/.cache/wseb-client-box (made once, never in the repository). Nothing is installed on the
+# laptop. What it cannot show: the box runs on the laptop, so the tools' CPU and energy still land in the laptop's
+# numbers; only a real second machine takes them out.
+set -e
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
+KEYS="$HOME/.cache/wseb-client-box"
+NAME=wseb-client-box
+NET=wseb-client
+case "$1" in
+  up)
+    mkdir -p "$KEYS"
+    [ -f "$KEYS/id" ] || ssh-keygen -q -t ed25519 -N "" -C "$NAME" -f "$KEYS/id"
+    cp "$KEYS/id.pub" "$KEYS/id.pub.box"            # the only file the box sees
+    docker network inspect "$NET" >/dev/null 2>&1 || \
+      docker network create --subnet 172.31.250.0/24 --gateway 172.31.250.1 "$NET" >/dev/null
+    docker build -q -t "$NAME" "$HERE" >/dev/null
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    docker run -d --name "$NAME" --network "$NET" --ip 172.31.250.2 --cpuset-cpus 1,5 \
+      --ulimit nofile=100000:100000 -v "$ROOT:$ROOT:ro" -v "$KEYS/id.pub.box:/keys/id.pub:ro" "$NAME" >/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      ssh -i "$KEYS/id" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+          -o LogLevel=ERROR root@172.31.250.2 true 2>/dev/null && break
+      sleep 1
+    done
+    echo "client box up: root@172.31.250.2 (CPUs 1,5), the laptop is 172.31.250.1 from there"
+    echo "run.py options:  --client ssh:root@172.31.250.2 --ssh-key $KEYS/id --server-host 172.31.250.1"
+    ;;
+  down)
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    docker network rm "$NET" >/dev/null 2>&1 || true
+    echo "client box removed"
+    ;;
+  *) echo "usage: $0 up|down"; exit 1 ;;
+esac

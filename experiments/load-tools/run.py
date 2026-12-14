@@ -84,6 +84,8 @@ SERVERS = {"erlang-nobw": "st-erlang-pure-29-1-1-nobw", "erlang-bw": "st-erlang-
 RATES = [1000, 2000, 5000, 10000, 20000, 40000, 80000]
 PORT = 8001
 URL = f"http://localhost:{PORT}/"
+TOOL_URL = URL             # where the load tools send: the server as the client machine reaches it (--server-host)
+CLIENT, SSH_KEY = "local", None   # where the load tools run: local, or ssh:user@host (step 5)
 CONTAINER = "lt-server"
 SERVER_OPEN_FILES = 100000   # the server container's open-file limit (docker run --ulimit nofile)
 MIN_RATE_SHARE = 0.95      # below this share of the target, the tool leaves the ramp
@@ -106,7 +108,8 @@ SETTINGS = {"SERVERS": "erlang-nobw erlang-bw java", "TOOLS": "idle python wrk2 
             "RECORD_EVERY_SECONDS": "1", "RECORD": "all",
             "SERVER_IMAGES": "",
             "WARMUP_SECONDS": "30", "PYTHON_REQUESTS": "60000", "DEPLOY": "docker",
-            "SYSTEM_CPUS": "0,4", "TOOL_CPUS": "1,5", "SERVER_CPUS": "2,3,6,7", "TC66": "off"}
+            "SYSTEM_CPUS": "0,4", "TOOL_CPUS": "1,5", "SERVER_CPUS": "2,3,6,7", "TC66": "off",
+            "CLIENT": "local", "SSH_KEY": "", "SERVER_HOST": "localhost"}
 MAX_RATE_CV_PCT = 5.0      # and when the per-second rate swings more than this (an overloaded tool can still hold
                            # the average: vegeta at 40k/s on Java, ±19 % per second and 2 s median latency)
 
@@ -139,7 +142,7 @@ SHAPES = {shape: [n for n, c in LOADGENS.items() if c.fixed_rate and shape in c.
 
 def load_generator(name):
     """The load generator `name`, with the settings of this run (read when called: main() sets them)."""
-    return LOADGENS[name](loadgen.Context(url=URL, bin_dir=BIN, scripts_dir=HERE, python=PY, tool_cpus=TOOL_CPUS,
+    return LOADGENS[name](loadgen.Context(url=TOOL_URL, bin_dir=BIN, scripts_dir=HERE, python=PY, tool_cpus=TOOL_CPUS,
                                           burst_every=BURST_EVERY, conn_rate=CONN_RATE))
 
 
@@ -466,7 +469,7 @@ def start_meter(log):
 
 def energies(meter, server, tool_pid, t0, t1):
     s = meter.window(CONTAINER, t0, t1, container_id=server.id)
-    t = meter.window("load-tool", t0, t1, pids=[tool_pid])
+    t = meter.window("load-tool", t0, t1, pids=[tool_pid]) if tool_pid else {"energy_j": None}   # None: elsewhere
     e = {"server_energy_j": s["energy_j"], "tool_energy_j": t["energy_j"], "host_energy_j": s["host_energy_j"],
          "host_power_w": s["host_avg_power_w"], "meter_samples": s["samples"], "meter_coverage": round(s["coverage"], 3)}
     if server.proxies:
@@ -491,7 +494,7 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
     counter = Recorder(server)
     counter.start()
     server0, proxy0, t0, m0 = server.cpu_s(), server.proxy_cpu_s(), time.time(), time.monotonic()
-    proc = client()                                   # where the tool runs (tools/plugins/client)
+    proc = client(os.path.dirname(raw))               # where the tool runs (tools/plugins/client)
     proc.start(cmd, env, out, err, stdin_text)
     counter.tool_pid = proc.pid
     returncode, tool_cpu_s = proc.wait()
@@ -509,10 +512,10 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
     row = {"tool": tool, "latency_corrected": gen.latency_corrected, "shape": shape if fixed_rate else None, "level": target if fixed_rate else None,
            "target_rate": (target if shape == "rate" else CONN_RATE if shape == "connections" else None) if fixed_rate else None,
            "target_seconds": seconds,
-           "connections": (target if shape in ("clients", "connections") else conns) if fixed_rate else None, "command": " ".join(cmd), "exit": returncode, "client": proc.name,
+           "connections": (target if shape in ("clients", "connections") else conns) if fixed_rate else None, "command": " ".join(cmd), "exit": returncode, "client": CLIENT,
            "deploy": server.deploy, "tool_cpus": sorted(TOOL_CPUS) if TOOL_CPUS else "all",
            "server_cpus": sorted(server.cpus) if server.cpus else "all", "wall_s": round(wall, 3),
-           "start_epoch": t0, "end_epoch": t1, "tool_cpu_s": round(tool_cpu_s, 3),
+           "start_epoch": t0, "end_epoch": t1, "tool_cpu_s": round(tool_cpu_s, 3) if tool_cpu_s is not None else None,
            "server_cpu_s": round(server1 - server0, 3)}
     if server.proxies:
         row["proxy_cpu_s"] = round(proxy1 - proxy0, 3)
@@ -591,14 +594,16 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
     row["rate_cv_pct"] = cv
     row["rate_min_s"] = round(min(per_s), 1) if per_s else None
     row["rate_max_s"] = round(max(per_s), 1) if per_s else None
-    row["tool_cpu_per_1000_req_ms"] = 1e6 * row["tool_cpu_s"] / row["ok"] if row["ok"] else None
-    if "tool_energy_j" in row and row["ok"]:
+    row["tool_cpu_per_1000_req_ms"] = 1e6 * row["tool_cpu_s"] / row["ok"] if row["ok"] and row["tool_cpu_s"] is not None else None
+    if row.get("tool_energy_j") is not None and row["ok"]:
         row["tool_energy_per_1000_req_j"] = 1000 * row["tool_energy_j"] / row["ok"]
     return row
 
 
-def client():
-    """Where the load tool runs: a new client location plugin for one run (only "local" until step 5)."""
+def client(run_dir):
+    """Where the load tool runs: a new client location plugin for one run (local, or ssh:user@host)."""
+    if CLIENT.startswith("ssh:"):
+        return CLIENTS["ssh"](CLIENT[4:], run_dir, key=SSH_KEY)
     return CLIENTS["local"](TOOL_CPUS)
 
 
@@ -652,7 +657,7 @@ def warm_up(tool, rate, seconds, conns, out):
     raw = os.path.join(out, ".warmup")
     cmd, env, stdout_file, stdin_text = load_generator(tool).command("rate", rate, seconds, conns, raw)
     with open(stdout_file or os.devnull, "w") as so:
-        p = client()
+        p = client(out)
         p.start(cmd, env, so, subprocess.DEVNULL, stdin_text)
         p.wait()
     for leftover in glob.glob(raw + "*"):
@@ -690,6 +695,8 @@ def busy(row, side):
         value = row.get(key, before)
         return len(value) if isinstance(value, list) else os.cpu_count()
     cpus = count(f"{side}_cpus", [2, 3, 6, 7] if side == "server" else "all")
+    if row.get(f"{side}_cpu_s") is None:  # a tool on another machine that did not report its CPU time
+        return 0.0
     return row[f"{side}_cpu_s"] / row["wall_s"] / cpus
 
 
@@ -761,7 +768,7 @@ def show(n, row):
         return say(f"{head}: no load, CPU server {row['server_cpu_s']:.2f} s{en}")
     vs = f" ({row['rate_vs_target_pct']:+.1f} %)" if "rate_vs_target_pct" in row else ""
     cv = f", steady ±{row['rate_cv_pct']:.1f} %" if row.get("rate_cv_pct") is not None else ""
-    en = (f", energy tool {row['tool_energy_j']:.1f} J server {row['server_energy_j']:.1f} J "
+    en = (f", energy tool {row['tool_energy_j'] or 0:.1f} J server {row['server_energy_j']:.1f} J "
           f"laptop {row['host_energy_j']:.0f} J") if "tool_energy_j" in row else ""
     if row.get("psys_host_energy_j") is not None:
         en += f" (psys: server {row.get('psys_server_energy_j') or 0:.1f} J laptop {row['psys_host_energy_j']:.0f} J)"
@@ -773,8 +780,10 @@ def show(n, row):
     mem = f", server memory {row['server_memory_max_mb']:.0f} MB" if "server_memory_max_mb" in row else ""
     if "expected_requests" in row:
         vs, cv = f" ({row['ok']} of {row['expected_requests']} requests in {row['bursts']} bursts)", ""
-    say(f"{head}: {row['rate']:8.1f} req/s{vs}{cv}, {row['failed']} failed, p50 {row['p50_ms']:.2f} ms, "
-        f"p95 {row['p95_ms']:.2f} ms, p99 {row['p99_ms']:.2f} ms, CPU tool {row['tool_cpu_s']:.2f} s server {row['server_cpu_s']:.2f} s{mem}{en}")
+    def ms(key):                         # no latency when nothing was answered
+        return f"{row[key]:.2f} ms" if row.get(key) is not None else "-"
+    say(f"{head}: {row['rate']:8.1f} req/s{vs}{cv}, {row['failed']} failed, p50 {ms('p50_ms')}, "
+        f"p95 {ms('p95_ms')}, p99 {ms('p99_ms')}, CPU tool {row['tool_cpu_s'] or 0:.2f} s server {row['server_cpu_s']:.2f} s{mem}{en}")
 
 
 def main():
@@ -808,6 +817,9 @@ def main():
     ap.add_argument("--no-machine", action="store_true", help="no machine settings and no readiness gate (no sudo)")
     ap.add_argument("--no-energy", action="store_true", help="no Scaphandre (no sudo)")
     ap.add_argument("--keep-raw", action="store_true", help="keep Scaphandre's raw logs (they list every process)")
+    ap.add_argument("--client", help="where the load tools run: local (default) or ssh:user@host (step 5)")
+    ap.add_argument("--ssh-key", help="the SSH key for --client ssh:... (default: SSH's own)")
+    ap.add_argument("--server-host", help="the server's address as the client reaches it (default: localhost)")
     ap.add_argument("--tc66", metavar="PORT", help="the TC66 USB-C meter on this port (e.g. /dev/ttyACM0) as a third "
                     "meter; battery charging is off meanwhile (default: off)")
     a = ap.parse_args()
@@ -827,7 +839,8 @@ def main():
             "connections": int(exp["CONNECTIONS"]), "repeats": int(cfg["REPEATS"]),
             "python_requests": int(exp["PYTHON_REQUESTS"]), "warmup_seconds": int(exp["WARMUP_SECONDS"]),
             "deploy": exp["DEPLOY"].split(), "system_cpus": exp["SYSTEM_CPUS"], "tool_cpus": exp["TOOL_CPUS"],
-            "server_cpus": exp["SERVER_CPUS"], "tc66": exp["TC66"]}
+            "server_cpus": exp["SERVER_CPUS"], "tc66": exp["TC66"],
+            "client": exp["CLIENT"], "ssh_key": exp["SSH_KEY"], "server_host": exp["SERVER_HOST"]}
     for key, value in pick.items():      # the file's value unless the command line gives one
         if getattr(a, key) is None:
             setattr(a, key, value)
@@ -845,6 +858,11 @@ def main():
               [x for x in a.deploy if x not in ("docker", "native")]
     if unknown:
         raise SystemExit(f"unknown in {a.config}: {', '.join(unknown)}")
+    global CLIENT, SSH_KEY, TOOL_URL
+    CLIENT, SSH_KEY = a.client, a.ssh_key or None
+    TOOL_URL = f"http://{a.server_host}:{PORT}/"
+    if CLIENT != "local" and not (CLIENT.startswith("ssh:") and "@" in CLIENT):
+        raise SystemExit(f"CLIENT must be local or ssh:user@host, not {CLIENT}")
     global TOOL_CPUS, SYSTEM_CPUS, BURST_EVERY, CONN_RATE, OPEN_SECONDS
     BURST_EVERY, CONN_RATE, OPEN_SECONDS = a.burst_every_seconds, a.rates[0], int(exp["OPEN_SECONDS"])
     TOOL_CPUS, SYSTEM_CPUS, server_cpus = cpu_set(a.tool_cpus), cpu_set(a.system_cpus), cpu_set(a.server_cpus)
@@ -960,7 +978,7 @@ def main():
                         proxy = (f", docker-proxy {row['proxy_cpu_s'] / row['wall_s']:.2f} CPUs"
                                  if "proxy_cpu_s" in row else "")
                         slow = (f" (p99 {row['p99_ms']:.0f} ms, above {a.max_p99_ms:g} ms)"
-                                if a.max_p99_ms and row.get("p99_ms", 0) > a.max_p99_ms else "")
+                                if a.max_p99_ms and (row.get("p99_ms") or 0) > a.max_p99_ms else "")
                         say(f"   {tool} missed {target}{UNIT[a.shape]}{slow}: server CPUs "
                             f"{row['server_cpus_busy'] * 100:.0f} % busy, tool CPUs {row['tool_cpus_busy'] * 100:.0f} % "
                             f"busy{proxy} -> at this step: {row['who_broke']}")

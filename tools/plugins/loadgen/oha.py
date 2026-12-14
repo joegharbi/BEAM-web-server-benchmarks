@@ -37,7 +37,10 @@ class Plugin(LoadGenerator):
         other = sum(int(v) for k, v in d["statusCodeDistribution"].items() if k != "200")
         # oha stops at the deadline and counts the requests still open then as "aborted due to deadline": not failures
         errors = sum(int(v) for k, v in d["errorDistribution"].items() if "deadline" not in k)
+        lat = d["latencyPercentiles"]
+
+        def ms(p):                                        # None when no request was answered (oha writes null)
+            return lat[p] * 1e3 if lat.get(p) is not None else None
         return {"ok": ok, "failed": other + errors, "seconds": d["summary"]["total"], "errors": d["errorDistribution"],
-                "p50_ms": d["latencyPercentiles"]["p50"] * 1e3, "p95_ms": d["latencyPercentiles"]["p95"] * 1e3,
-                "p99_ms": d["latencyPercentiles"]["p99"] * 1e3,
+                "p50_ms": ms("p50"), "p95_ms": ms("p95"), "p99_ms": ms("p99"),
                 "aborted_at_end": sum(int(v) for k, v in d["errorDistribution"].items() if "deadline" in k)}
