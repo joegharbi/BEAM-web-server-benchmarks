@@ -26,7 +26,7 @@ class Plugin(Meter):
     def start(self):
         os.makedirs(os.path.dirname(os.path.abspath(self.output_json)), exist_ok=True)
         self.process = subprocess.Popen(["sudo", self.path] + scaphandre_json_args(self.output_json),
-                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         time.sleep(2)
         if self.process.poll() is not None:
             out, err = self.process.communicate(timeout=1)

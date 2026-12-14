@@ -55,7 +55,7 @@ class Plugin:
     def start(self):
         os.makedirs(os.path.dirname(os.path.abspath(self.output_file)), exist_ok=True)
         self.process = subprocess.Popen(["sudo", self.python, SAMPLER, self.output_file],
-                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         for _ in range(50):                               # wait for the first readings (at most 5 s)
             time.sleep(0.1)
             if self.process.poll() is not None:

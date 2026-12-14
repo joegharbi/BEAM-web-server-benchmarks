@@ -14,9 +14,9 @@ import os
 import pkgutil
 
 
-# Used by experiments/load-tools/run.py only, not (yet) by this core: the psys meter has run.py's time-window
+# Used by experiments/load-tools/run.py only, not (yet) by this core: the psys and TC66 meters have run.py's time-window
 # interface; the core's meters move onto it in step 6 of docs/DESIGN_PLUGINS.md.
-NOT_IN_CORE = {"meter": {"psys"}}
+NOT_IN_CORE = {"meter": {"psys", "tc66"}}
 
 
 def names(kind):

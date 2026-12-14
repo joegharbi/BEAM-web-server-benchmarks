@@ -106,7 +106,7 @@ SETTINGS = {"SERVERS": "erlang-nobw erlang-bw java", "TOOLS": "idle python wrk2 
             "RECORD_EVERY_SECONDS": "1", "RECORD": "all",
             "SERVER_IMAGES": "",
             "WARMUP_SECONDS": "30", "PYTHON_REQUESTS": "60000", "DEPLOY": "docker",
-            "SYSTEM_CPUS": "0,4", "TOOL_CPUS": "1,5", "SERVER_CPUS": "2,3,6,7"}
+            "SYSTEM_CPUS": "0,4", "TOOL_CPUS": "1,5", "SERVER_CPUS": "2,3,6,7", "TC66": "off"}
 MAX_RATE_CV_PCT = 5.0      # and when the per-second rate swings more than this (an overloaded tool can still hold
                            # the average: vegeta at 40k/s on Java, ±19 % per second and 2 s median latency)
 
@@ -126,7 +126,9 @@ from plugins import client as client_location  # noqa: E402
 CLIENTS = client_location.available()
 from plugins.meter import scaphandre as scaphandre_meter  # noqa: E402
 from plugins.meter import psys as psys_meter  # noqa: E402
-METERS = {"scaphandre": scaphandre_meter.Plugin, "psys": psys_meter.Plugin}
+from plugins.meter import tc66 as tc66_meter  # noqa: E402
+METERS = {"scaphandre": scaphandre_meter.Plugin, "psys": psys_meter.Plugin, "tc66": tc66_meter.Plugin}
+TC66_METER = None          # the TC66, when switched on: one log for the whole session (step 4)
 
 LOADGENS = loadgen.available()          # name -> plugin class
 TOOLS = list(LOADGENS)                  # every load generator this script knows
@@ -517,6 +519,8 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
     power = None
     if meter:
         row.update(energies(meter, server, proc.pid, t0, t1))
+    if TC66_METER:
+        row.update(TC66_METER.window(t0, t1))
     if psys:
         parts = {"server": server1 - server0, "tool": tool_cpu_s}
         if server.proxies:
@@ -752,6 +756,8 @@ def show(n, row):
               f"({row['host_power_w']:.1f} W)") if "server_energy_j" in row else ""
         if row.get("psys_host_energy_j") is not None:
             en += f", psys laptop {row['psys_host_energy_j']:.0f} J"
+        if row.get("tc66_host_energy_j") is not None:
+            en += f", TC66 laptop {row['tc66_host_energy_j']:.0f} J"
         return say(f"{head}: no load, CPU server {row['server_cpu_s']:.2f} s{en}")
     vs = f" ({row['rate_vs_target_pct']:+.1f} %)" if "rate_vs_target_pct" in row else ""
     cv = f", steady ±{row['rate_cv_pct']:.1f} %" if row.get("rate_cv_pct") is not None else ""
@@ -759,6 +765,8 @@ def show(n, row):
           f"laptop {row['host_energy_j']:.0f} J") if "tool_energy_j" in row else ""
     if row.get("psys_host_energy_j") is not None:
         en += f" (psys: server {row.get('psys_server_energy_j') or 0:.1f} J laptop {row['psys_host_energy_j']:.0f} J)"
+    if row.get("tc66_host_energy_j") is not None:
+        en += f" (TC66 laptop {row['tc66_host_energy_j']:.0f} J)"
     if "proxy_cpu_s" in row:
         en += f", docker-proxy CPU {row['proxy_cpu_s']:.2f} s" + \
               (f" {row['proxy_energy_j']:.1f} J" if "proxy_energy_j" in row else "")
@@ -800,6 +808,8 @@ def main():
     ap.add_argument("--no-machine", action="store_true", help="no machine settings and no readiness gate (no sudo)")
     ap.add_argument("--no-energy", action="store_true", help="no Scaphandre (no sudo)")
     ap.add_argument("--keep-raw", action="store_true", help="keep Scaphandre's raw logs (they list every process)")
+    ap.add_argument("--tc66", metavar="PORT", help="the TC66 USB-C meter on this port (e.g. /dev/ttyACM0) as a third "
+                    "meter; battery charging is off meanwhile (default: off)")
     a = ap.parse_args()
     os.chdir(ROOT)                       # native_server keeps its copies in .cache/native of the repository
     exp, cfg = load_config(a.config)
@@ -817,7 +827,7 @@ def main():
             "connections": int(exp["CONNECTIONS"]), "repeats": int(cfg["REPEATS"]),
             "python_requests": int(exp["PYTHON_REQUESTS"]), "warmup_seconds": int(exp["WARMUP_SECONDS"]),
             "deploy": exp["DEPLOY"].split(), "system_cpus": exp["SYSTEM_CPUS"], "tool_cpus": exp["TOOL_CPUS"],
-            "server_cpus": exp["SERVER_CPUS"]}
+            "server_cpus": exp["SERVER_CPUS"], "tc66": exp["TC66"]}
     for key, value in pick.items():      # the file's value unless the command line gives one
         if getattr(a, key) is None:
             setattr(a, key, value)
@@ -885,7 +895,8 @@ def main():
 
     machine = not a.no_machine
     stop_sudo, state = threading.Event(), os.path.join(out, ".environment_state.json")
-    if machine or not a.no_energy:
+    tc66_on = a.tc66 not in (None, "", "off")
+    if machine or not a.no_energy or tc66_on:
         subprocess.run(["sudo", "-v"], check=True)
         threading.Thread(target=keep_sudo, args=(stop_sudo,), daemon=True).start()
     n, server = 0, None
@@ -904,6 +915,11 @@ def main():
             subprocess.run(["sudo", PY, "tools/prepare_environment.py", "apply", *env_args(cfg), "--state", state],
                            cwd=ROOT, check=True)
             subprocess.run([PY, "tools/prepare_environment.py", "verify", *env_args(cfg)], cwd=ROOT, check=True)
+        if tc66_on:                  # before the settling, so the laptop settles with battery charging off
+            global TC66_METER
+            TC66_METER = METERS["tc66"](os.path.join(out, "tc66.txt"), a.tc66)
+            TC66_METER.start()
+            say(f"TC66 on {a.tc66}: logging every 0.5 s to tc66.txt, battery charging off until the end")
         # the machine's state is recorded as measured: after the settings are applied, before they are restored
         subprocess.run([PY, "tools/run_metadata.py", "start", out, "--set", "experiment=load tools",
                         "--set", f"shuffle_seed={seed}", "--set", f"machine={'minimal' if machine else 'untouched'}"],
@@ -985,6 +1001,8 @@ def main():
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         say("ending: stopping the server and the meter, then restoring the machine settings")
         subprocess.run(["sudo", "-n", "pkill", "-9", "scaphandre"], capture_output=True)
+        if TC66_METER is not None:
+            TC66_METER.stop()             # and battery charging back on
         if server is not None:
             server.stop()
         subprocess.run([PY, "tools/run_metadata.py", "end", out], cwd=ROOT, check=False, capture_output=True)
