@@ -353,6 +353,8 @@ def measure(args, workload):
             hb_thread.join(timeout=3)
     end_time = time.time()
     cpu_end = server_box.cpu_usec(box)
+    if workload.load_window():          # the load tool's own start and end (an ssh client: without SSH's start)
+        start_time, end_time = workload.load_window()
     watch.stop()
     thermal_after = thermal_reading()
     runtime = end_time - start_time

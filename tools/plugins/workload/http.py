@@ -8,6 +8,7 @@ Two ways to send them (LOAD_TOOL in the config, step 6c):
 import glob
 import logging
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -19,9 +20,12 @@ import requests
 
 import csv_columns
 import load_phases
+import measure_failure
+import network_check
 import results_index
 from plugins import loadgen
 from plugins.client import local as local_client
+from plugins.client import ssh as ssh_client
 from plugins.workload import Workload
 
 logger = logging.getLogger()
@@ -64,6 +68,20 @@ def load_generator(name, url):
                                       python=sys.executable))
 
 
+def remote_client():
+    """The ssh client of the campaign (CLIENT=ssh:user@address, step 6d): user@address, or None (this machine).
+    run_benchmarks.sh prepares it once (tools/client_setup.py) and passes it in MEASURE_CLIENT and the others."""
+    client = os.environ.get("MEASURE_CLIENT", "local")
+    return client[4:] if client.startswith("ssh:") else None
+
+
+def tool_url(url):
+    """The server's address as the load tool reaches it: localhost here, MEASURE_SERVER_HOST from an ssh client."""
+    if not remote_client():
+        return url
+    return re.sub(r"//[^/:]+", "//" + os.environ.get("MEASURE_SERVER_HOST", "localhost"), url, count=1)
+
+
 def need_rate(args):
     if not args.rate or args.rate < 1:
         raise SystemExit(f"--load_tool {args.load_tool} needs --rate (requests per second, 1 or more)")
@@ -100,6 +118,8 @@ class Plugin(Workload):
         self.lock = threading.Lock()
         self.tool = {}          # a load tool's run: what parse() read, its CPU time, its exit code
         self.load_t0 = None
+        self.reached = False    # the ssh client has reached the server's port in this run
+        self.window = None      # the tool's own start and end (load_window)
 
     def add_arguments(self, parser):
         parser.add_argument('--num_requests', type=int, default=500, help="Number of requests to send (default: 500)")
@@ -152,7 +172,11 @@ class Plugin(Workload):
     def describe(self, args, url):
         if uses_tool(args):
             need_rate(args)
-            return f"{args.load_tool} {args.rate}/s for {args.seconds} s, {args.connections} connections → {url}"
+            if remote_client() and not self.reached:      # here, before the measured window opens
+                self._reach(args, remote_client(), os.environ.get("MEASURE_SSH_KEY") or None, tool_url(url))
+            via = f" from {remote_client()}" if remote_client() else ""
+            return (f"{args.load_tool} {args.rate}/s for {args.seconds} s, {args.connections} connections{via} → "
+                    f"{tool_url(url)}")
         return f"{args.num_requests} GET → {url}"
 
     def send_request(self, url, verbose=False, connection_mode="reuse"):
@@ -173,17 +197,28 @@ class Plugin(Workload):
         """One run of the load tool on this machine (the client plugin local); its output files are deleted after
         reading unless RAW_DATA=keep puts them in the raw folder."""
         need_rate(args)
-        gen = load_generator(args.load_tool, url)
+        target, key = remote_client(), os.environ.get("MEASURE_SSH_KEY") or None
+        if target and not self.reached:
+            self._reach(args, target, key, tool_url(url))
+        gen = load_generator(args.load_tool, tool_url(url))
         keep = not warm_up and os.environ.get("MEASURE_RAW_DIR") and os.environ.get("MEASURE_RAW_DATA") != "delete"
         folder = os.environ["MEASURE_RAW_DIR"] if keep else tempfile.mkdtemp(prefix="wseb-load-")
         os.makedirs(folder, exist_ok=True)
         stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
         raw = os.path.join(folder, f"{getattr(args, 'server_image', 'server')}_{args.load_tool}_{args.rate}_{stamp}")
         cmd, env, stdout_file, stdin_text = gen.command("rate", args.rate, seconds, args.connections, raw)
-        client = local_client.Plugin()
+        client = (ssh_client.Plugin(target, folder, key=key, remote_root=os.environ.get("MEASURE_CLIENT_ROOT") or None)
+                  if target else local_client.Plugin())
         with open(stdout_file or os.devnull, "w") as out, open(raw + ".err", "w") as err:
+            t0 = time.time()
             client.start(cmd, env, out, err, stdin_text)
             code, cpu_s = client.wait()
+            t1 = time.time()
+        if not warm_up:
+            self.window = (t0, t1)
+            if target and getattr(client, "window", None):  # the client's clock, moved onto ours (network.json)
+                offset = float(os.environ.get("MEASURE_CLIENT_CLOCK_MS") or 0) / 1000
+                self.window = tuple(t - offset for t in client.window)
         if warm_up:
             parsed = None
         else:
@@ -203,7 +238,19 @@ class Plugin(Workload):
             if code != 0:
                 logger.warning("%s ended with exit code %s", args.load_tool, code)
 
+    def _reach(self, args, target, key, url):
+        """The client must open a connection to the server's port before any load goes there."""
+        host, port = re.match(r"https?://([^/:]+):?(\d*)", url).groups()
+        why = network_check.reach(target, key, host, int(port or 80))
+        if why:
+            hint = (f"; a firewall on this machine may block it (sudo ufw allow from {target.rpartition('@')[2]} to "
+                    f"any port {port or 80})") if getattr(args, "deploy", "") == "native" else ""
+            measure_failure.fail(f"the client {target} cannot reach {host}:{port or 80}: {why}{hint}")
+        self.reached = True
+
     def run(self, args, url):
+        if remote_client() and not uses_tool(args):
+            measure_failure.fail("CLIENT=ssh needs a load tool (LOAD_TOOL): the python client runs inside this program")
         if uses_tool(args):
             self.load_t0 = time.time()
             self._tool_run(args, url, args.seconds)
@@ -216,6 +263,9 @@ class Plugin(Workload):
             return f"{args.load_tool} {args.rate}/s, {int(time.time() - (self.load_t0 or time.time()))}/{args.seconds}s"
         with self.lock:
             return f"HTTP requests {self.results['total']}/{args.num_requests}"
+
+    def load_window(self):
+        return self.window
 
     def planned(self, args):
         """A load tool's planned requests (rate x seconds): the run's Total Requests, the same in every repeat."""
@@ -230,8 +280,10 @@ class Plugin(Workload):
 
     def tool_values(self, args):
         """The load tool columns (csv_columns.LOAD_TOOL); for the Python client only its name."""
+        where = {"Load Client": "ssh" if remote_client() else "local",
+                 "Link": os.environ.get("MEASURE_LINK", "local") if remote_client() else "local"}
         if not uses_tool(args):
-            return {"Load Tool": "python"}
+            return {"Load Tool": "python", **where}
         p = self.tool.get("parsed", {})
 
         def ms(key):
@@ -240,7 +292,7 @@ class Plugin(Workload):
         return {"Load Tool": args.load_tool, "Target Rate (req/s)": int(args.rate),
                 "Latency Corrected": load_generator(args.load_tool, "").latency_corrected,
                 "Latency p50 (ms)": ms("p50_ms"), "Latency p95 (ms)": ms("p95_ms"), "Latency p99 (ms)": ms("p99_ms"),
-                "Tool CPU (s)": round(cpu, 3) if cpu is not None else ""}
+                "Tool CPU (s)": round(cpu, 3) if cpu is not None else "", **where}
 
     def values(self, args, runtime):
         if uses_tool(args):

@@ -564,6 +564,47 @@ How often Scaphandre reads the power. Smaller = more detail but Scaphandre itsel
 
 Unit: milliseconds, 10 or more
 
+## Client machine (where the load tool runs)
+
+### `CLIENT`
+
+Default: `local`
+
+Where the load tool runs (docs/DESIGN_PLUGINS.md 4.2). local = this machine. ssh:user@address = another machine reached over SSH (step 6d): before the first run the framework checks the network (delay, speed, link kind), copies its pinned tools there and checks LOAD_TOOL starts there; all in network.json of the results folder (the address only there, not in the CSVs). Needs a load tool (not python). The laptop's energy then no longer includes the tool; Tool CPU is the client's.
+
+Unit: local, or ssh:user@address
+
+### `SSH_KEY`
+
+Default: `(empty)`
+
+The SSH key for CLIENT. Empty = SSH's usual key (~/.ssh/config).
+
+Unit: key file, or empty
+
+### `SERVER_HOST`
+
+Default: `auto`
+
+The server's address as the client reaches it. auto = the address this machine has towards the client.
+
+Unit: address, or auto
+
+### `LINK`
+
+Default: `auto`
+
+The network between the two machines (written in the Link column of the CSV).
+
+| Option | Meaning |
+|---|---|
+| `auto` | found by the network check (recommended) |
+| `ethernet` | a cable; another value than the check finds only gives a warning |
+| `thunderbolt` | a USB-C/Thunderbolt cable between the two machines |
+| `wifi` | both on Wi-Fi (keep ENV_WIFI unchanged) |
+| `routed` | through a router or the internet (a cloud client) |
+| `container` | the pretend client machine on this laptop (client-box) |
+
 ## WebSocket workloads (full runs; --quick and --super-quick keep their short lists)
 
 ### `WS_BURST_CLIENTS`

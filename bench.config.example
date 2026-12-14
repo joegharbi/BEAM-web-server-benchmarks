@@ -65,6 +65,16 @@ TC66_PORT=/dev/ttyACM0
 # Scaphandre sampling step (ms)
 SCAPH_STEP_MS=500
 
+# ===== Client machine (where the load tool runs) =====
+# where the load tool runs: local | ssh:user@address
+CLIENT=local
+# SSH key for CLIENT; empty = the usual one
+SSH_KEY=
+# the server's address as the client reaches it; auto = found
+SERVER_HOST=auto
+# network between the machines: auto | ethernet | thunderbolt | wifi | routed | container
+LINK=auto
+
 # ===== WebSocket workloads (full runs; --quick and --super-quick keep their short lists) =====
 # burst test: client counts
 WS_BURST_CLIENTS=5 50 100

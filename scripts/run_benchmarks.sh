@@ -690,6 +690,10 @@ if [ -n "${CONFIG_FILE:-}" ]; then
     # Workloads of full runs (defaults equal the built-in lists)
     read -r -a full_http_requests <<< "$CFG_HTTP_REQUESTS"
     read -r -a http_rates <<< "$CFG_HTTP_RATES"
+    # The pretend client machine (experiments/load-tools/client-box) keeps running when it is the client
+    if [ "$CFG_CLIENT" != "local" ] && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx wseb-client-box; then
+        CFG_ENV_KEEP_CONTAINERS="${CFG_ENV_KEEP_CONTAINERS:+$CFG_ENV_KEEP_CONTAINERS,}wseb-client-box"
+    fi
     if bench_uses_load_tool; then
         why=$("$PYTHON_PATH" -c 'import sys; sys.path.insert(0, "tools"); from plugins.workload import http; print(http.check_tool(sys.argv[1]))' "$CFG_LOAD_TOOL") || why="could not check $CFG_LOAD_TOOL"
         if [ -n "$why" ]; then
@@ -733,6 +737,7 @@ else
     CFG_ON_BATTERY=ignore
     CFG_HTTP_CONNECTION=reuse
     CFG_LOAD_TOOL=python
+    CFG_CLIENT=local
 fi
 
 # Help/short-info check after option parsing (supports e.g. --bench PATH --help)
@@ -1544,6 +1549,21 @@ json.dump({"name": "$(basename "${CONFIG_FILE%.config}")", "total": $BENCH_TOTAL
 PLAN
 }
 
+# CLIENT=ssh:user@address (step 6d): the network check, the tools copied there and checked, once before the
+# first run (tools/client_setup.py, network.json); then every run sends its load from there
+bench_prepare_client() {
+    case "${CFG_CLIENT:-local}" in ssh:*) ;; *) return 0 ;; esac
+    local out
+    print_status "INFO" "Preparing the client ${CFG_CLIENT#ssh:} (network check, tools) ..."
+    if ! out=$("$PYTHON_PATH" ./tools/client_setup.py "$RESULTS_DIR" "${CFG_CLIENT#ssh:}" --tool "$CFG_LOAD_TOOL" \
+            --key "$CFG_SSH_KEY" --server-host "$CFG_SERVER_HOST" --link "$CFG_LINK" --wifi "$CFG_ENV_WIFI"); then
+        bench_stop_early
+    fi
+    eval "$out"
+    export MEASURE_CLIENT="$CFG_CLIENT" MEASURE_SSH_KEY="$CFG_SSH_KEY" MEASURE_CLIENT_ROOT="$CLIENT_ROOT" \
+        MEASURE_SERVER_HOST="$CLIENT_SERVER_HOST" MEASURE_LINK="$CLIENT_LINK" MEASURE_CLIENT_CLOCK_MS="$CLIENT_CLOCK_MS"
+}
+
 # Kind of measurement for timing.tsv, from the phase the loops set
 bench_family() {
     case "${BENCH_PHASE:-}" in
@@ -2012,6 +2032,7 @@ main() {
     fi
     bench_apply_environment
     bench_start_tc66                              # before the settle wait: the laptop settles with charging off
+    bench_prepare_client                          # after the machine settings: the network as it is measured
     if [ -n "${CONFIG_FILE:-}" ]; then
         if [ "$CFG_SETTLE_SECONDS" -gt 0 ]; then
             print_status "INFO" "Letting the machine settle for ${CFG_SETTLE_SECONDS}s ..."

@@ -1081,7 +1081,7 @@ class IdleAndWarmup(unittest.TestCase):
             self.assertIn(key, bench_config.SHORT)
             in_example = example.count(f"\n{key}=")
             self.assertEqual(in_example, 0 if key in bench_config.MACHINE_KEYS else 1, key)   # machine keys: profiles
-        self.assertLess(len(example.splitlines()), 120)                      # short: one line per setting
+        self.assertLess(len(example.splitlines()), 130)                      # short: one line per setting
 
     def test_generated_files_are_up_to_date(self):
         import bench_config
@@ -2123,7 +2123,7 @@ class MeasuringCore(unittest.TestCase):
                 cls = plugins.load(kind, name)
                 self.assertTrue(issubclass(cls, base), name)
                 for method in vars(base):                                       # the whole interface, no gaps
-                    if callable(getattr(base, method)) and not method.startswith("_") and method not in ("add_arguments", "warm_up", "summary"):
+                    if callable(getattr(base, method)) and not method.startswith("_") and method not in ("add_arguments", "warm_up", "summary", "load_window"):
                         self.assertIsNot(getattr(cls, method), getattr(base, method), f"{kind}/{name} lacks {method}")
 
     def test_entry_points_are_thin(self):
@@ -4205,3 +4205,135 @@ class LoadToolInCampaigns(unittest.TestCase):
         done = [{"family": "static", "level": "1000/s", "duration": 100.0}]
         self.assertEqual(progress.remaining_seconds(plan, done)[0], 3 * 100.0)
         self.assertEqual(progress.level_text("static", "5000/s"), "5,000 req/s")
+
+
+class ClientInCampaigns(unittest.TestCase):
+    """Step 6d: CLIENT=ssh:user@address sends a campaign's load from another machine."""
+
+    def test_config(self):
+        import bench_config
+        self.assertEqual(bench_config.parse("")["CLIENT"], "local")
+        ok = bench_config.parse("CLIENT=ssh:bench@10.0.0.2\nLOAD_TOOL=oha\n")
+        self.assertEqual((ok["CLIENT"], ok["SERVER_HOST"], ok["LINK"]), ("ssh:bench@10.0.0.2", "auto", "auto"))
+        for bad in ("CLIENT=10.0.0.2\nLOAD_TOOL=oha\n", "CLIENT=ssh:bench@10.0.0.2\n", "LINK=usb\n"):
+            with self.assertRaises(bench_config.ConfigError):        # no ssh:, python with ssh, unknown link
+                bench_config.parse(bad)
+
+    def env(self, **kw):
+        e = {"MEASURE_CLIENT": "ssh:bench@10.0.0.2", "MEASURE_SERVER_HOST": "10.0.0.1", "MEASURE_LINK": "ethernet",
+             "MEASURE_SSH_KEY": "", "MEASURE_CLIENT_ROOT": "/home/bench/.cache/wseb-client", "MEASURE_RAW_DIR": "",
+             "MEASURE_RAW_DATA": ""}
+        e.update(kw)
+        return mock.patch.dict(os.environ, e)
+
+    def test_tool_url_and_columns(self):
+        import plugins.workload.http as md
+        a = LoadToolInCampaigns.args()
+        with self.env():
+            self.assertEqual(md.tool_url("http://localhost:8001/"), "http://10.0.0.1:8001/")
+            v = md.Plugin().tool_values(a)
+        self.assertEqual((v["Load Client"], v["Link"]), ("ssh", "ethernet"))
+        with self.env(MEASURE_CLIENT="local"):
+            self.assertEqual(md.tool_url("http://localhost:8001/"), "http://localhost:8001/")
+            self.assertEqual(md.Plugin().tool_values(a)["Load Client"], "local")
+        self.assertNotIn("10.0.0", "".join(str(x) for x in v.values()))       # no address in the CSV
+
+    def test_run_goes_through_ssh_after_reach(self):
+        import plugins.workload.http as md
+        made, reached = [], []
+
+        class FakeSsh(md.local_client.Plugin):                # runs here, records how it was made
+            def __init__(self, target, run_dir, key=None, remote_root=None):
+                super().__init__()
+                made.append((target, remote_root))
+        parsed = {"ok": 100, "failed": 0, "seconds": 2.0, "p50_ms": 1, "p95_ms": 1, "p99_ms": 1}
+        seen_urls = []
+
+        def gen(name, url):
+            seen_urls.append(url)
+            return LoadToolInCampaigns.fake_generator(None, parsed)(name, url)
+        w, a = md.Plugin(), LoadToolInCampaigns.args()
+        with self.env(), mock.patch.object(md.ssh_client, "Plugin", FakeSsh), mock.patch.object(md, "load_generator", gen), \
+                mock.patch.object(md.network_check, "reach", lambda *x: reached.append(x[2:]) or ""):
+            w.describe(a, "http://localhost:8001/")
+            w.run(a, "http://localhost:8001/")
+        self.assertEqual(made, [("bench@10.0.0.2", "/home/bench/.cache/wseb-client")])
+        self.assertEqual(reached, [("10.0.0.1", 8001)])                 # once, before the window (describe)
+        self.assertIn("http://10.0.0.1:8001/", seen_urls)
+        self.assertEqual(w.values(a, 2.0)["Successful Requests"], 100)
+
+    def test_unreachable_server_fails_the_run(self):
+        import plugins.workload.http as md
+        a = LoadToolInCampaigns.args(deploy="native")
+        with self.env(), mock.patch.object(md.network_check, "reach", lambda *x: "Connection refused"), \
+                mock.patch.object(md.measure_failure, "fail", side_effect=SystemExit) as fail:
+            with self.assertRaises(SystemExit):
+                md.Plugin().describe(a, "http://localhost:8001/")
+        self.assertIn("ufw allow from 10.0.0.2 to any port 8001", fail.call_args[0][0])
+
+    def test_python_client_refused_with_ssh(self):
+        import plugins.workload.http as md
+        a = LoadToolInCampaigns.args(load_tool="python", num_requests=5, max_workers=1, connection="reuse")
+        with self.env(), mock.patch.object(md.measure_failure, "fail", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                md.Plugin().run(a, "http://localhost:8001/")
+
+    def test_client_setup(self):
+        import client_setup
+        net = {"client": "bench@10.0.0.2", "server_host": "10.0.0.1", "link": {"kind": "ethernet"},
+               "delay": {"median_ms": 0.2, "jitter_ms": 0.01}, "speed": {"to_client_mbit_s": 900, "from_client_mbit_s": 900}}
+        d = tempfile.mkdtemp()
+        with mock.patch.object(client_setup.network_check, "check", lambda t, k: dict(net)), \
+                mock.patch.object(client_setup.ssh_client, "sync", lambda t, k: ("/home/bench/.cache/wseb-client", "ok")), \
+                mock.patch.object(client_setup, "tool_on_client", lambda *x: ("oha 1.8.0", "oha 1.8.0")), \
+                mock.patch.object(client_setup.network_check, "summary", lambda n: "network"):
+            out = client_setup.prepare(d, "bench@10.0.0.2", "", "oha", server_host="auto")
+            self.assertEqual(out["server_host"], "10.0.0.1")
+            self.assertEqual(client_setup.prepare(d, "bench@10.0.0.2", "", "oha", server_host="srv.lan")["server_host"],
+                             "srv.lan")
+        saved = json.load(open(os.path.join(d, "network.json")))
+        self.assertEqual((saved["load_tool"], saved["tool_version"]["client"]), ("oha", "oha 1.8.0"))
+
+    def test_client_setup_wifi_hint(self):
+        import client_setup
+
+        def down(t, k):
+            raise RuntimeError("No route to host")
+        with mock.patch.object(client_setup.network_check, "check", down):
+            with self.assertRaises(SystemExit) as e:
+                client_setup.prepare(tempfile.mkdtemp(), "bench@10.0.0.2", "", "oha", wifi="off")
+        self.assertIn("ENV_WIFI", str(e.exception))
+
+    def test_remote_run_writes_the_tool_window(self):
+        out = os.path.join(tempfile.mkdtemp(), "r.json")
+        t0 = time.time()
+        subprocess.run([sys.executable, os.path.join(ROOT, "tools", "remote_run.py"), out, "--", sys.executable, "-c",
+                        "import time; time.sleep(0.3)"], check=True)
+        r = json.load(open(out))
+        self.assertGreaterEqual(r["start_epoch"], t0)
+        self.assertAlmostEqual(r["end_epoch"] - r["start_epoch"], 0.3, delta=0.2)
+
+    def test_window_on_our_clock(self):
+        import plugins.workload.http as md
+
+        class FakeSsh(md.local_client.Plugin):                # the client's clock is 2 s ahead of ours
+            def __init__(self, target, run_dir, key=None, remote_root=None):
+                super().__init__()
+
+            def wait(self):
+                code, cpu = super().wait()
+                self.window = (1000.0 + 2, 1030.0 + 2)
+                return code, cpu
+        parsed = {"ok": 1, "failed": 0, "seconds": 30, "p50_ms": 1, "p95_ms": 1, "p99_ms": 1}
+        w = md.Plugin()
+        with self.env(MEASURE_CLIENT_CLOCK_MS="2000"), mock.patch.object(md.ssh_client, "Plugin", FakeSsh), \
+                mock.patch.object(md, "load_generator", LoadToolInCampaigns.fake_generator(None, parsed)), \
+                mock.patch.object(md.network_check, "reach", lambda *x: ""):
+            w.run(LoadToolInCampaigns.args(), "http://localhost:8001/")
+        self.assertEqual(w.load_window(), (1000.0, 1030.0))
+
+    def test_core_uses_the_workload_window(self):
+        src = open(os.path.join(ROOT, "tools", "measure_core.py")).read()
+        i = src.index("start_time, end_time = workload.load_window()")
+        self.assertLess(i, src.index("runtime = end_time - start_time"))
+        self.assertLess(i, src.index("energy = meter.energy(name, energy_id, start_time, end_time)"))

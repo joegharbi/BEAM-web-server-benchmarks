@@ -55,6 +55,12 @@ def _meters(v):
     return v
 
 
+def _client(v):
+    if v == "local" or re.fullmatch(r"ssh:[^@\s]+@[^@\s]+", v):
+        return v
+    raise ValueError("must be local or ssh:user@address")
+
+
 def _choice(*options):
     def check(v):
         if v not in options:
@@ -561,6 +567,24 @@ SCHEMA = {
         help="How long a load tool sends at each rate. Total Requests in the CSV = rate x seconds (the plan)."),
     "HTTP_CONNECTIONS": dict(default="100", check=_int(1), unit="connections",
         help="How many kept-alive connections a load tool uses (written in HTTP Max Workers)."),
+    "CLIENT": dict(default="local", check=_client, unit="local, or ssh:user@address",
+        help="Where the load tool runs (docs/DESIGN_PLUGINS.md 4.2). local = this machine. ssh:user@address = another\n"
+             "machine reached over SSH (step 6d): before the first run the framework checks the network (delay,\n"
+             "speed, link kind), copies its pinned tools there and checks LOAD_TOOL starts there; all in network.json\n"
+             "of the results folder (the address only there, not in the CSVs). Needs a load tool (not python). The\n"
+             "laptop's energy then no longer includes the tool; Tool CPU is the client's."),
+    "SSH_KEY": dict(default="", check=lambda v: os.path.expanduser(v) if v else v, unit="key file, or empty",
+        help="The SSH key for CLIENT. Empty = SSH's usual key (~/.ssh/config)."),
+    "SERVER_HOST": dict(default="auto", check=lambda v: v, unit="address, or auto",
+        help="The server's address as the client reaches it. auto = the address this machine has towards the client."),
+    "LINK": dict(default="auto", check=_choice("auto", "ethernet", "thunderbolt", "wifi", "routed", "container"),
+        help="The network between the two machines (written in the Link column of the CSV).",
+        options={"auto": "found by the network check (recommended)",
+                 "ethernet": "a cable; another value than the check finds only gives a warning",
+                 "thunderbolt": "a USB-C/Thunderbolt cable between the two machines",
+                 "wifi": "both on Wi-Fi (keep ENV_WIFI unchanged)",
+                 "routed": "through a router or the internet (a cloud client)",
+                 "container": "the pretend client machine on this laptop (client-box)"}),
     "METERS": dict(default="scaphandre psys", check=_meters, unit="meter names, Scaphandre first",
         help="The energy meters of every run (docs/DESIGN_PLUGINS.md 4.3). Scaphandre fills the Container and Host\n"
              "Energy columns as before. Each other meter adds its own columns at the end of the CSV:\n"
@@ -641,6 +665,9 @@ def parse(text, machine_text=""):
            for k in SCHEMA}
     if not errors and int(cfg["READY_MAX_WAIT_SECONDS"]) < int(cfg["READY_MIN_WAIT_SECONDS"]):
         errors.append("READY_MAX_WAIT_SECONDS must be at least READY_MIN_WAIT_SECONDS")
+    if not errors and cfg["CLIENT"] != "local" and cfg["LOAD_TOOL"] == "python":
+        errors.append(f"CLIENT={cfg['CLIENT']} needs a load tool (LOAD_TOOL=oha, k6, ...): the python client runs "
+                      "inside the measuring program on this machine")
     if errors:
         raise ConfigError("\n".join(errors))
     if cfg["SHUFFLE_SEED"] == "":
@@ -788,6 +815,10 @@ SHORT = {
     "HTTP_RATES": "a load tool's levels (requests per second)",
     "HTTP_SECONDS": "a load tool's seconds per level",
     "HTTP_CONNECTIONS": "a load tool's connections",
+    "CLIENT": "where the load tool runs: local | ssh:user@address",
+    "SSH_KEY": "SSH key for CLIENT; empty = the usual one",
+    "SERVER_HOST": "the server's address as the client reaches it; auto = found",
+    "LINK": "network between the machines: auto | ethernet | thunderbolt | wifi | routed | container",
     "METERS": "energy meters of every run, Scaphandre first: scaphandre [psys] [tc66]",
     "TC66_PORT": "serial port of the TC66 meter (METERS with tc66)",
     "SCAPH_STEP_MS": "Scaphandre sampling step (ms)",
@@ -804,6 +835,7 @@ EXAMPLE_LAYOUT = [
     ("Order of the runs", ["SHUFFLE", "SHUFFLE_SEED"]),
     ("Load and energy measurement", ["HTTP_MAX_WORKERS", "HTTP_CONNECTION", "LOAD_TOOL", "HTTP_RATES", "HTTP_SECONDS",
                                      "HTTP_CONNECTIONS", "METERS", "TC66_PORT", "SCAPH_STEP_MS"]),
+    ("Client machine (where the load tool runs)", ["CLIENT", "SSH_KEY", "SERVER_HOST", "LINK"]),
     ("WebSocket workloads (full runs; --quick and --super-quick keep their short lists)",
      ["WS_BURST_CLIENTS", "WS_BURST_SIZES_KB", "WS_BURST_BURSTS", "WS_BURST_INTERVAL_SECONDS",
       "WS_STREAM_CLIENTS", "WS_STREAM_SIZES_KB", "WS_STREAM_RATE_PER_SECOND", "WS_STREAM_DURATION_SECONDS",

@@ -95,6 +95,7 @@ class Plugin(Client):
         self.remote_python = remote_python
         self.ssh = ["ssh"] + SSH_OPTS + (["-i", key] if key else [])
         self.proc = None
+        self.window = None                                # (start, end) of the tool on the client's clock
 
     def _map(self, text):
         """A path of this machine as the client sees it: the run's folder first (it is inside the repository)."""
@@ -129,6 +130,9 @@ class Plugin(Client):
         usage = os.path.join(self.run_dir, ".rusage.json")
         if os.path.exists(usage):
             with open(usage) as fh:
-                cpu_s = json.load(fh)["cpu_s"]
+                r = json.load(fh)
+            cpu_s = r["cpu_s"]
+            if "start_epoch" in r:
+                self.window = (r["start_epoch"], r["end_epoch"])
             os.remove(usage)
         return code, cpu_s                                # cpu_s None: the tool never ran (SSH failed, code 255)

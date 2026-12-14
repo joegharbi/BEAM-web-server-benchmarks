@@ -57,6 +57,11 @@ class Workload:
         """This workload's options again, for each run of --repeat."""
         raise NotImplementedError
 
+    def load_window(self):
+        """(start, end) on this machine's clock when the workload knows its load window better than the time around
+        run() (a load tool on another machine: without SSH's start and copying back). None: the time around run()."""
+        return None
+
     def summary(self, args, runtime):
         """Extra lines of the full (not quiet) summary."""
         return []

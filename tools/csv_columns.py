@@ -40,7 +40,7 @@ OTHER_METERS = ["Host Energy, psys (J)", "Container Energy, psys (J)", "Energy W
                 "Host Energy, TC66 (J)", "Energy Window Coverage, TC66"]
 # What sent the HTTP load (LOAD_TOOL, step 6c), at the very end: python = the framework's own client
 LOAD_TOOL = ["Load Tool", "Target Rate (req/s)", "Latency Corrected", "Latency p50 (ms)", "Latency p95 (ms)",
-             "Latency p99 (ms)", "Tool CPU (s)"]
+             "Latency p99 (ms)", "Tool CPU (s)", "Load Client", "Link"]
 RUN_QUALITY = ["Warm-up (s)", "Waited Before Start (s)", "Waited Before Load (s)", "Ready Check", "Energy Samples",
                "Energy Sampling Step (ms)", "Energy Window Coverage", "Raw Log", "Server Processes"]
 

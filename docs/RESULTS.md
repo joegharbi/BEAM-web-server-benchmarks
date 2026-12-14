@@ -68,7 +68,7 @@ HTTP columns, WebSocket files the same with the WebSocket columns.
 | 5. Idle | Idle Time (s), Container Idle Energy (J), Container Idle Avg Power (W), Host Idle Avg Power (W) |
 | 6. How the run went | Warm-up (s), Waited Before Start (s), Waited Before Load (s), Ready Check, Energy Samples, Energy Sampling Step (ms), Energy Window Coverage, Raw Log, Server Processes |
 | 7. Other meters | Host Energy, psys (J), Container Energy, psys (J), Energy Window Coverage, psys, Host Energy, TC66 (J), Energy Window Coverage, TC66 |
-| 8. Load tool (HTTP only) | Load Tool, Target Rate (req/s), Latency Corrected, Latency p50 (ms), Latency p95 (ms), Latency p99 (ms), Tool CPU (s) |
+| 8. Load tool (HTTP only) | Load Tool, Target Rate (req/s), Latency Corrected, Latency p50 (ms), Latency p95 (ms), Latency p99 (ms), Tool CPU (s), Load Client, Link |
 
 Files written by earlier releases use older names (for example `Total Energy (J)` for `Container Energy (J)`,
 `Num CPUs` for `Host CPUs`); the statistics and the graph window read them under the current names. The
@@ -107,7 +107,11 @@ the answered requests. Latency Corrected = True when the tool counts a late requ
 have been sent (oha, wrk2), False when from when it was sent (k6, k6-paced, vegeta); only the first shows what a
 user would wait when the server falls behind. Tool CPU is the tool's own CPU time over the load (it runs on the
 same laptop, so its energy is part of Host Energy, not of Container Energy). The tool's output files go to `raw/`
-with RAW_DATA=keep. Empty in files written before these columns.
+with RAW_DATA=keep. Load Client is where the tool ran: `local` (this laptop) or `ssh` (another machine,
+CLIENT in the config); with `ssh` Tool CPU is the client's CPU time and the laptop's energy has no tool in it.
+Link is the network between them (ethernet, thunderbolt, wifi, routed, container; `local` on one machine). The
+client's address, its delay, speed and clock offset are only in `network.json` of the results folder. Empty in
+files written before these columns.
 
 **Container CPU:** Total CPU (%*s, 100 = one core busy for one second) and Avg CPU are the server's CPU time
 over exactly the load window, from its cgroup's own counter (`cpu.stat` usage_usec, read at the start and end
