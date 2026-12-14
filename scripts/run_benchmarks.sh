@@ -1793,13 +1793,15 @@ bench_start_tc66() {
     ( trap '' INT; exec sudo -n "$PYTHON_PATH" ./tools/tc66.py "$BENCH_TC66_LOG" "$CFG_TC66_PORT" ) \
         </dev/null >/dev/null 2>"$RESULTS_DIR/.tc66.err" &
     BENCH_TC66_PID=$!
-    local i
+    local i n=0
     for i in $(seq 100); do                      # the first readings, at most 10 s
         sleep 0.1
         if ! kill -0 "$BENCH_TC66_PID" 2>/dev/null; then break; fi
-        [ "$(grep -vc '^#' "$BENCH_TC66_LOG" 2>/dev/null || true)" -ge 2 ] && break
+        n=$(grep -vc '^#' "$BENCH_TC66_LOG" 2>/dev/null) || true   # no file yet: 0
+        [ "${n:-0}" -ge 2 ] && break
     done
-    if [ "$(grep -vc '^#' "$BENCH_TC66_LOG" 2>/dev/null || true)" -lt 2 ]; then
+    n=$(grep -vc '^#' "$BENCH_TC66_LOG" 2>/dev/null) || true
+    if [ "${n:-0}" -lt 2 ]; then
         print_status "ERROR" "The TC66 on $CFG_TC66_PORT gave no readings: $(tail -1 "$RESULTS_DIR/.tc66.err" 2>/dev/null)"
         bench_stop_tc66
         exit 1
