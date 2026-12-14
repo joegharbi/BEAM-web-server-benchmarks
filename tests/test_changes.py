@@ -998,7 +998,7 @@ exec "$@"
         with open(cfg, "w") as fh:
             fh.write("SETTLE_SECONDS=60\nENV_GOVERNOR=unchanged\nENV_TURBO=unchanged\nENV_POWER_PROFILE=unchanged\nENV_PAUSE_TIMERS=none\nENV_STOP_CONTAINERS=1\n"
                      "ENV_SCREEN_BRIGHTNESS=unchanged\nENV_KEYBOARD_LIGHT=unchanged\nENV_WIFI=unchanged\n"
-                     "ENV_BLUETOOTH=unchanged\n")
+                     "ENV_BLUETOOTH=unchanged\nENV_BATTERY_CHARGING=unchanged\n")
         before = set(os.listdir(os.path.join(ROOT, "results"))) if os.path.isdir(os.path.join(ROOT, "results")) else set()
         env = dict(os.environ, PATH=fakes + os.pathsep + os.environ["PATH"])
         p = subprocess.Popen(["bash", "scripts/run_benchmarks.sh", "--super-quick", "--bench", bench, "--config", cfg, "static"],
@@ -1218,6 +1218,39 @@ class LaptopSettings(unittest.TestCase):
             bench_config.parse("ENV_TCP_TW_REUSE=3\n")
         with open(os.path.join(ROOT, "scripts", "run_benchmarks.sh")) as fh:
             self.assertIn('--tcp-tw-reuse "${CFG_ENV_TCP_TW_REUSE:-unchanged}"', fh.read())
+
+    def test_battery_charging_off_and_minimum_level(self):
+        import bench_config
+        os.makedirs(f"{self.root}/power/BAT0")
+        for name, value in (("capacity", "64"), ("charge_behaviour", "[auto] inhibit-charge force-discharge")):
+            with open(f"{self.root}/power/BAT0/{name}", "w") as fh:
+                fh.write(value)
+        saved, self.pe.BATTERY_GLOB = self.pe.BATTERY_GLOB, f"{self.root}/power/BAT*"
+        try:
+            args = self.args(screen_brightness="unchanged", keyboard_light="unchanged", wifi="unchanged",
+                             bluetooth="unchanged", battery_charging="off", min_battery=50)
+            with self.assertRaises(SystemExit) as e:
+                self.pe.do_verify(args)
+            self.assertEqual(e.exception.code, 1)                                 # still charging
+            self.pe.do_apply(args)
+            self.assertEqual(self.read("power/BAT0/charge_behaviour"), "inhibit-charge")
+            with self.assertRaises(SystemExit) as e:
+                self.pe.do_verify(args)
+            self.assertEqual(e.exception.code, 0)
+            self.pe.do_restore(args)
+            self.assertEqual(self.read("power/BAT0/charge_behaviour"), "auto")
+            # below the minimum: refused before anything is changed
+            with self.assertRaises(SystemExit) as e:
+                self.pe.do_apply(self.args(battery_charging="off", min_battery=80))
+            self.assertIn("64 %", str(e.exception.code))
+            self.assertEqual(self.read("backlight/intel/brightness"), "300")      # untouched
+            self.assertEqual(self.read("power/BAT0/charge_behaviour"), "auto")
+        finally:
+            self.pe.BATTERY_GLOB = saved
+        cfg = bench_config.parse("")
+        self.assertEqual((cfg["ENV_BATTERY_CHARGING"], cfg["ENV_MIN_BATTERY_PERCENT"]), ("off", "50"))
+        with open(os.path.join(ROOT, "scripts", "run_benchmarks.sh")) as fh:
+            self.assertIn('--battery-charging "${CFG_ENV_BATTERY_CHARGING:-unchanged}"', fh.read())
 
     def test_verify_notices_a_radio_still_on(self):
         with self.assertRaises(SystemExit) as e:
@@ -1473,7 +1506,7 @@ class FixesFromTheRealCheck(LaptopSettings):
         cfg = os.path.join(d, "c.config")
         with open(cfg, "w") as fh:
             fh.write("ENV_GOVERNOR=unchanged\nENV_TURBO=unchanged\nENV_POWER_PROFILE=unchanged\nENV_PAUSE_TIMERS=none\nENV_STOP_CONTAINERS=0\nENV_SCREEN_BRIGHTNESS=unchanged\n"
-                     "ENV_KEYBOARD_LIGHT=unchanged\nENV_WIFI=unchanged\nENV_BLUETOOTH=unchanged\n")
+                     "ENV_KEYBOARD_LIGHT=unchanged\nENV_WIFI=unchanged\nENV_BLUETOOTH=unchanged\nENV_BATTERY_CHARGING=unchanged\n")
         before = set(os.listdir(os.path.join(ROOT, "results")))
         env = dict(os.environ, PATH=os.path.join(ROOT, "tests", "fakes") + os.pathsep + os.environ["PATH"],
                    BENCH_MIN_FREE_GB="999999")
@@ -1527,7 +1560,7 @@ class WhatToMeasure(unittest.TestCase):
         return ("SETTLE_SECONDS=0\nRESTING_MEASURE_SECONDS=1\nENV_GOVERNOR=unchanged\nENV_TURBO=unchanged\n"
                 f"ENV_CPU_SPEED={config_cpu_speed}\nENV_POWER_PROFILE=unchanged\nENV_PAUSE_TIMERS=none\n"
                 "ENV_STOP_CONTAINERS=0\nENV_SCREEN_BRIGHTNESS=unchanged\nENV_KEYBOARD_LIGHT=unchanged\n"
-                "ENV_WIFI=unchanged\nENV_BLUETOOTH=unchanged\n" + config)
+                "ENV_WIFI=unchanged\nENV_BLUETOOTH=unchanged\nENV_BATTERY_CHARGING=unchanged\n" + config)
 
     def run_until_plan(self, config, args=(), images="st-a st-b dy-c ws-d my-img", config_cpu_speed="unchanged",
                        extra_env=None):

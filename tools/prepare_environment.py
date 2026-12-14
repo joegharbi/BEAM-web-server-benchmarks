@@ -6,10 +6,11 @@ Two actions:
              turn turbo off, and stop other running Docker containers. Optionally
              also fix the CPU speed, set the power profile, set the screen
              brightness, turn the keyboard light off, and turn Wi-Fi and Bluetooth
-             off (each 'unchanged' by default).
+             off, and switch battery charging off (each 'unchanged' by default).
   restore  - read the saved state and put everything back: the governor, turbo,
              the CPU speed limits, the power profile, the containers that were
-             stopped, the screen and keyboard light, and the Wi-Fi and Bluetooth radios.
+             stopped, the screen and keyboard light, the Wi-Fi and Bluetooth radios, and
+             battery charging.
 
 It records what it changed in a small state file, so restore undoes exactly what
 apply did and nothing more. Read-only checking is in tools/check_environment.py;
@@ -41,6 +42,42 @@ BACKLIGHT_GLOB = "/sys/class/backlight/*"
 KBD_LIGHT_GLOB = "/sys/class/leds/*kbd_backlight*"
 RFKILL_GLOB = "/sys/class/rfkill/rfkill*"
 TCP_TW_REUSE = "/proc/sys/net/ipv4/tcp_tw_reuse"
+BATTERY_GLOB = "/sys/class/power_supply/BAT*"
+
+
+def _selected(text):
+    """'[auto] inhibit-charge force-discharge' -> 'auto' (Linux marks the current choice in brackets)."""
+    m = [w[1:-1] for w in (text or "").split() if w.startswith("[")]
+    return m[0] if m else (text or "").strip()
+
+
+def battery_low(minimum):
+    """'' or why the measurement must not start: a battery below `minimum` percent (0 = no check)."""
+    for bat in sorted(glob.glob(BATTERY_GLOB)):
+        cap = read(os.path.join(bat, "capacity"))
+        if minimum and cap and cap.isdigit() and int(cap) < minimum:
+            return (f"the battery is at {cap} %, below ENV_MIN_BATTERY_PERCENT={minimum}: charge the laptop first "
+                    "(or lower the setting)")
+    return ""
+
+
+def charging_off(saved):
+    """Battery charging off (inhibit-charge) where Linux offers it; the previous choice goes into `saved`."""
+    bats = sorted(glob.glob(BATTERY_GLOB))
+    if not bats:
+        print("Battery charging: no battery, nothing to do")
+        return
+    for bat in bats:
+        path = os.path.join(bat, "charge_behaviour")
+        now = read(path)
+        if now is None or "inhibit-charge" not in now.split() and "[inhibit-charge]" not in now.split():
+            print(f"Battery charging: {os.path.basename(bat)} cannot be switched off on this machine, left as it is")
+            continue
+        prev = _selected(now)
+        if write(path, "inhibit-charge"):
+            saved[path] = prev                                  # restored with the other files
+            print(f"Battery charging: off (was {prev}); the charger powers the laptop directly, "
+                  f"battery at {read(os.path.join(bat, 'capacity')) or '?'} %")
 
 
 def read(path):
@@ -159,6 +196,9 @@ def remote_over_wifi(env=None):
 
 def do_apply(args):
     require_root()
+    low = battery_low(int(getattr(args, "min_battery", 0) or 0))
+    if low:                                   # before anything is changed
+        sys.exit(f"Not starting: {low}.")
     state = {"governors": {}, "turbo": None, "stopped_containers": [], "files": {}, "radios": {}}
     # The CPU speed limits as they are now, read before turbo or the governor change: turning turbo
     # off makes the kernel report the highest speed as the base speed, and saving that would restore
@@ -207,6 +247,8 @@ def do_apply(args):
         radio_off("wlan", "Wi-Fi", state["radios"])
     if args.bluetooth == "off":
         radio_off("bluetooth", "Bluetooth", state["radios"])
+    if _text(args, "battery_charging", "unchanged") == "off":
+        charging_off(state["files"])
     if _text(args, "tcp_tw_reuse", "unchanged") != "unchanged":
         prev = read(TCP_TW_REUSE)
         if prev is not None and write(TCP_TW_REUSE, args.tcp_tw_reuse):
@@ -456,7 +498,7 @@ def _restore(args):
     failed = [(path, prev) for path, prev in failed if not write(path, prev)]
     restored = sum(1 for prev in files.values() if prev is not None) - len(failed)
     if files:
-        print(f"Screen, keyboard light, CPU speed, TCP port reuse: restored {restored} setting(s)")
+        print(f"Screen, keyboard light, CPU speed, TCP port reuse, battery charging: restored {restored} setting(s)")
     radios = state.get("radios") or {}
     if radios:
         radios_restore(radios)
@@ -564,6 +606,11 @@ def do_verify(args):
     now = read(TCP_TW_REUSE)
     if _text(args, "tcp_tw_reuse", "unchanged") != "unchanged" and now is not None and now != args.tcp_tw_reuse:
         problems.append(f"tcp_tw_reuse is {now}, expected {args.tcp_tw_reuse}")
+    if _text(args, "battery_charging", "unchanged") == "off":
+        for bat in sorted(glob.glob(BATTERY_GLOB)):
+            now = read(os.path.join(bat, "charge_behaviour"))
+            if now and "inhibit-charge" in now and _selected(now) != "inhibit-charge":
+                problems.append(f"battery charging is '{_selected(now)}', expected off (inhibit-charge)")
     if args.stop_containers:
         keep = {n.strip() for n in (args.keep or "").split(",") if n.strip()}
         others = [n for n in docker_running() if n not in keep]
@@ -605,6 +652,10 @@ def main():
                     help="Bluetooth radio on apply (default: unchanged)")
     ap.add_argument("--tcp-tw-reuse", choices=["unchanged", "0", "1", "2"], default="unchanged",
                     help="Linux net.ipv4.tcp_tw_reuse on apply (default: unchanged)")
+    ap.add_argument("--battery-charging", choices=["off", "unchanged"], default="unchanged",
+                    help="Battery charging on apply: off = the charger powers the laptop, restored after (default: unchanged)")
+    ap.add_argument("--min-battery", type=int, default=0,
+                    help="apply refuses (changing nothing) while the battery is below this percent (default: 0 = no check)")
     ap.add_argument("--state", default=DEFAULT_STATE,
                     help=f"State file path (default: {DEFAULT_STATE})")
     args = ap.parse_args()

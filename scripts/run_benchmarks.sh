@@ -706,6 +706,7 @@ else
     CFG_REPEATS=1; CFG_SHUFFLE=0; CFG_SHUFFLE_SEED=""; CFG_SETTLE_SECONDS=0; CFG_FAILURES_STOP_AFTER=0
     CFG_ENV_GOVERNOR=unchanged; CFG_ENV_TURBO=unchanged; CFG_ENV_CPU_SPEED=unchanged; CFG_ENV_POWER_PROFILE=unchanged; CFG_ENV_PAUSE_TIMERS=none; CFG_ENV_PAUSE_SERVICES=""; CFG_ENV_STOP_CONTAINERS=0; CFG_ENV_KEEP_CONTAINERS=""
     CFG_ENV_SCREEN_BRIGHTNESS=unchanged; CFG_ENV_KEYBOARD_LIGHT=unchanged; CFG_ENV_WIFI=unchanged; CFG_ENV_BLUETOOTH=unchanged; CFG_ENV_TCP_TW_REUSE=unchanged
+    CFG_ENV_BATTERY_CHARGING=unchanged; CFG_ENV_MIN_BATTERY_PERCENT=0
     CFG_ON_BATTERY=ignore
     CFG_HTTP_CONNECTION=reuse
 fi
@@ -1673,7 +1674,8 @@ bench_apply_environment() {
             && [ "${CFG_ENV_PAUSE_TIMERS:-none}" = "none" ] && [ -z "${CFG_ENV_PAUSE_SERVICES:-}" ] \
             && [ "$CFG_ENV_SCREEN_BRIGHTNESS" = "unchanged" ] && [ "$CFG_ENV_KEYBOARD_LIGHT" = "unchanged" ] \
             && [ "$CFG_ENV_WIFI" = "unchanged" ] && [ "$CFG_ENV_BLUETOOTH" = "unchanged" ] \
-            && [ "${CFG_ENV_TCP_TW_REUSE:-unchanged}" = "unchanged" ]; then
+            && [ "${CFG_ENV_TCP_TW_REUSE:-unchanged}" = "unchanged" ] \
+            && [ "${CFG_ENV_BATTERY_CHARGING:-unchanged}" = "unchanged" ]; then
         print_status "INFO" "Machine settings: left unchanged"
         return 0
     fi
@@ -1691,7 +1693,8 @@ bench_apply_environment() {
         --pause-services "${CFG_ENV_PAUSE_SERVICES:-}"
         --keep "$CFG_ENV_KEEP_CONTAINERS"
         --screen-brightness "$CFG_ENV_SCREEN_BRIGHTNESS" --keyboard-light "$CFG_ENV_KEYBOARD_LIGHT"
-        --wifi "$CFG_ENV_WIFI" --bluetooth "$CFG_ENV_BLUETOOTH" --tcp-tw-reuse "${CFG_ENV_TCP_TW_REUSE:-unchanged}")
+        --wifi "$CFG_ENV_WIFI" --bluetooth "$CFG_ENV_BLUETOOTH" --tcp-tw-reuse "${CFG_ENV_TCP_TW_REUSE:-unchanged}"
+        --battery-charging "${CFG_ENV_BATTERY_CHARGING:-unchanged}" --min-battery "${CFG_ENV_MIN_BATTERY_PERCENT:-0}")
     [ "$CFG_ENV_STOP_CONTAINERS" = "0" ] && env_args+=(--no-stop-containers)
     # Checked here, not under sudo: sudo drops SSH_CONNECTION
     if [ "$CFG_ENV_WIFI" = "off" ] && ! "$PYTHON_PATH" -c 'import sys; sys.path.insert(0, "tools"); import prepare_environment as p; sys.exit(1 if p.remote_over_wifi() else 0)'; then
@@ -2017,7 +2020,7 @@ main() {
         --set variant_order="${CFG_VARIANT_ORDER:-}" \
         --set machine="${CFG_MACHINE:-}" --set machine_file="${BENCH_MACHINE_FILE:-}" \
         --set env_screen_brightness="${CFG_ENV_SCREEN_BRIGHTNESS:-}" --set env_keyboard_light="${CFG_ENV_KEYBOARD_LIGHT:-}" \
-        --set env_wifi="${CFG_ENV_WIFI:-}" --set env_bluetooth="${CFG_ENV_BLUETOOTH:-}" --set env_tcp_tw_reuse="${CFG_ENV_TCP_TW_REUSE:-}" --set on_battery="${CFG_ON_BATTERY:-}" \
+        --set env_wifi="${CFG_ENV_WIFI:-}" --set env_bluetooth="${CFG_ENV_BLUETOOTH:-}" --set env_tcp_tw_reuse="${CFG_ENV_TCP_TW_REUSE:-}" --set env_battery_charging="${CFG_ENV_BATTERY_CHARGING:-}" --set on_battery="${CFG_ON_BATTERY:-}" \
         || print_status "WARNING" "Could not write $RESULTS_DIR/metadata.json"
     print_status "INFO" "Starting benchmarks at $(date)"
     print_status "INFO" "Results will be saved to: $RESULTS_DIR"

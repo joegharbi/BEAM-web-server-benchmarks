@@ -360,6 +360,18 @@ SCHEMA = {
         options={"unchanged": "leave it as it is (Linux default 2: early reuse for localhost only)",
                  "1": "early reuse for every connection (many short connections into Docker)",
                  "2": "early reuse for localhost only", "0": "never early"}),
+    "ENV_BATTERY_CHARGING": dict(default="off", check=_choice("off", "unchanged"),
+        help="Battery charging during the measurement. While a laptop charges, part of the charger's power goes\n"
+             "into the battery, and how much changes with the battery's level and temperature: noise in a meter\n"
+             "on the charger's cable (TC66) and extra heat in the laptop. Off: the charger powers the laptop\n"
+             "directly and the battery neither charges nor drains. Restored after. Laptops that cannot switch it\n"
+             "off (no charge_behaviour in Linux) and machines without a battery are left as they are.",
+        options={"off": "the charger powers the laptop, the battery waits (recommended)",
+                 "unchanged": "leave charging as it is"}),
+    "ENV_MIN_BATTERY_PERCENT": dict(default="50", check=_int(0), unit="percent, 0 = no check",
+        help="The measurement does not start while the battery is below this level: charge it first. With\n"
+             "charging off the level stays where it is, and a nearly empty laptop may run under other power\n"
+             "limits. Machines without a battery are never affected."),
     "ON_BATTERY": dict(default="wait", check=_choice("wait", "stop", "ignore"),
         help="A laptop not on its charger: the CPU can run under other power limits on battery. Checked at\n"
              "the start and before every run; a run during which the charger was unplugged is invalid and\n"
@@ -649,6 +661,8 @@ SHORT = {
     "ENV_TCP_TW_REUSE": "Linux tcp_tw_reuse: unchanged | 1 (many short connections into Docker) | 2 | 0",
     "ENV_WIFI": "Wi-Fi: off | unchanged (off cuts a remote SSH-over-Wi-Fi session, so it refuses then)",
     "ENV_BLUETOOTH": "Bluetooth: off | unchanged",
+    "ENV_BATTERY_CHARGING": "battery charging while measuring: off (charger powers the laptop) | unchanged",
+    "ENV_MIN_BATTERY_PERCENT": "do not start below this battery level (%), 0 = no check",
     "ON_BATTERY": "laptop on battery: wait | stop | ignore",
     "SETTLE_SECONDS": "seconds to let the machine settle after the settings are applied",
     "RESTING_MEASURE_SECONDS": "seconds the resting temperature and CPU use are measured",
@@ -720,7 +734,8 @@ DOCS_LAYOUT = EXAMPLE_LAYOUT[:2] + [
     ("Machine settings (configs/machine/ profiles)",
      ["ENV_GOVERNOR", "ENV_TURBO", "ENV_CPU_SPEED", "ENV_POWER_PROFILE", "ENV_PAUSE_TIMERS", "ENV_PAUSE_SERVICES",
       "ENV_STOP_CONTAINERS", "ENV_KEEP_CONTAINERS", "ENV_SCREEN_BRIGHTNESS",
-      "ENV_KEYBOARD_LIGHT", "ENV_WIFI", "ENV_BLUETOOTH", "ENV_TCP_TW_REUSE", "ON_BATTERY", "SETTLE_SECONDS", "RESTING_MEASURE_SECONDS"]),
+      "ENV_KEYBOARD_LIGHT", "ENV_WIFI", "ENV_BLUETOOTH", "ENV_TCP_TW_REUSE", "ENV_BATTERY_CHARGING",
+      "ENV_MIN_BATTERY_PERCENT", "ON_BATTERY", "SETTLE_SECONDS", "RESTING_MEASURE_SECONDS"]),
     ("Readiness check before every run, and the conditions during its load (configs/machine/ profiles)",
      ["READY_CHECK_EVERY_SECONDS", "READY_TEMP_REFERENCE_C", "READY_TEMP_MARGIN_C",
       "READY_CPU_BUSY_REFERENCE_PERCENT", "READY_CPU_BUSY_MARGIN_PERCENT", "READY_NO_THROTTLING", "READY_CPU_SPEED",

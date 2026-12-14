@@ -230,6 +230,25 @@ Linux net.ipv4.tcp_tw_reuse during the measurement. A closed TCP connection keep
 | `2` | early reuse for localhost only |
 | `0` | never early |
 
+### `ENV_BATTERY_CHARGING`
+
+Default: `off`
+
+Battery charging during the measurement. While a laptop charges, part of the charger's power goes into the battery, and how much changes with the battery's level and temperature: noise in a meter on the charger's cable (TC66) and extra heat in the laptop. Off: the charger powers the laptop directly and the battery neither charges nor drains. Restored after. Laptops that cannot switch it off (no charge_behaviour in Linux) and machines without a battery are left as they are.
+
+| Option | Meaning |
+|---|---|
+| `off` | the charger powers the laptop, the battery waits (recommended) |
+| `unchanged` | leave charging as it is |
+
+### `ENV_MIN_BATTERY_PERCENT`
+
+Default: `50`
+
+The measurement does not start while the battery is below this level: charge it first. With charging off the level stays where it is, and a nearly empty laptop may run under other power limits. Machines without a battery are never affected.
+
+Unit: percent, 0 = no check
+
 ### `ON_BATTERY`
 
 Default: `wait`

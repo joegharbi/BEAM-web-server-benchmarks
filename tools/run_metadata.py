@@ -362,7 +362,10 @@ def battery():
         if _read(p) == "Battery":
             d = os.path.dirname(p)
             cap = _read(os.path.join(d, "capacity")) or ""
-            return {"percent": int(cap) if cap.isdigit() else "", "status": _read(os.path.join(d, "status")) or ""}
+            behaviour = _read(os.path.join(d, "charge_behaviour")) or ""     # [auto] inhibit-charge ...
+            chosen = [w[1:-1] for w in behaviour.split() if w.startswith("[")]
+            return {"percent": int(cap) if cap.isdigit() else "", "status": _read(os.path.join(d, "status")) or "",
+                    "charging": chosen[0] if chosen else ""}
     return ""
 
 
