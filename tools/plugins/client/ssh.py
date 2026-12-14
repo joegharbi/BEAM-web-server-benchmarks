@@ -8,16 +8,79 @@ the run's folder when it ends, and the client's folder is removed.
 
 Timing: the run's start and end, the rate per second and the energy are all taken on the server machine (this one),
 so the client's clock is never needed. The tool's CPU time is the client's; its energy is not measured here.
+
+What the client needs (step 5c): only SSH and Python 3 (and python3-requests for the Python client). Before the runs,
+sync() copies this machine's own pinned tools and helper scripts to the client (~/.cache/wseb-client), and only
+when they changed (a list of SHA-256 sums is kept there). Both machines then run the very same tool binaries.
+oha, k6 and vegeta are self-contained; wrk2 needs OpenSSL on the client. The client must have the same processor
+kind (x86_64) as this machine.
 """
+import glob
+import hashlib
+import io
 import json
 import os
 import shlex
 import subprocess
+import sys
+import tarfile
 import uuid
 
 from . import Client
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+# What a client needs from this repository, relative to it (the same layout there)
+CLIENT_FILES = ["tools/remote_run.py", "experiments/load-tools/python_client.py", "experiments/load-tools/*.js",
+                "experiments/load-tools/bin/*"]
+SSH_OPTS = ["-o", "BatchMode=yes", "-o", "LogLevel=ERROR", "-o", "StrictHostKeyChecking=no",
+            "-o", "UserKnownHostsFile=/dev/null"]
+
+
+def ssh_command(target, key=None):
+    return ["ssh"] + SSH_OPTS + (["-i", key] if key else []) + [target]
+
+
+def client_files():
+    """{relative path: sha256} of everything the client needs."""
+    found = {}
+    for pattern in CLIENT_FILES:
+        for path in sorted(glob.glob(os.path.join(ROOT, pattern))):
+            if os.path.isfile(path):
+                with open(path, "rb") as fh:
+                    found[os.path.relpath(path, ROOT)] = hashlib.sha256(fh.read()).hexdigest()
+    return found
+
+
+def sync(target, key=None):
+    """Copy the tools to the client when they changed. Returns (the folder there, what happened)."""
+    ssh = ssh_command(target, key)
+    r = subprocess.run(ssh + ['echo "$HOME"; uname -m; cat "$HOME/.cache/wseb-client/MANIFEST" 2>/dev/null; true'],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip() or f"ssh exit {r.returncode}")
+    home, machine, *manifest = r.stdout.splitlines()
+    root = f"{home}/.cache/wseb-client"
+    if machine != os.uname().machine:
+        raise RuntimeError(f"the client is {machine}, this machine {os.uname().machine}: the tools here do not run "
+                           "there (not supported yet)")
+    files = client_files()
+    wanted = [f"{digest}  {path}" for path, digest in sorted(files.items())]
+    if manifest == wanted:
+        return root, "tools already there"
+    pack = io.BytesIO()
+    with tarfile.open(fileobj=pack, mode="w") as tar:
+        for path in files:
+            tar.add(os.path.join(ROOT, path), arcname=path)
+        data = ("\n".join(wanted) + "\n").encode()
+        info = tarfile.TarInfo("MANIFEST.new")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    q = shlex.quote(root)                           # the list comes last, so a cut-off copy is redone next time
+    r = subprocess.run(ssh + [f"rm -rf {q} && mkdir -p {q} && tar -C {q} -xf - && mv {q}/MANIFEST.new {q}/MANIFEST"],
+                       input=pack.getvalue(), capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"copying the tools failed: {r.stderr.decode().strip()}")
+    return root, f"copied {len(files)} files ({pack.tell() / 1e6:.0f} MB)"
 
 
 class Plugin(Client):
@@ -30,15 +93,15 @@ class Plugin(Client):
         self.remote_dir = f"/tmp/wseb-{uuid.uuid4().hex[:12]}"
         self.remote_root = remote_root or ROOT
         self.remote_python = remote_python
-        self.ssh = ["ssh", "-o", "BatchMode=yes", "-o", "LogLevel=ERROR", "-o", "StrictHostKeyChecking=no",
-                    "-o", "UserKnownHostsFile=/dev/null"] + (["-i", key] if key else [])
+        self.ssh = ["ssh"] + SSH_OPTS + (["-i", key] if key else [])
         self.proc = None
 
     def _map(self, text):
         """A path of this machine as the client sees it: the run's folder first (it is inside the repository)."""
         if not isinstance(text, str):
             return text
-        for local, remote in ((self.run_dir, self.remote_dir), (ROOT, self.remote_root)):
+        for local, remote in ((self.run_dir, self.remote_dir), (sys.executable, self.remote_python),
+                              (ROOT, self.remote_root)):
             text = text.replace(local, remote)
         return text
 

@@ -86,6 +86,7 @@ PORT = 8001
 URL = f"http://localhost:{PORT}/"
 TOOL_URL = URL             # where the load tools send: the server as the client machine reaches it (--server-host)
 CLIENT, SSH_KEY = "local", None   # where the load tools run: local, or ssh:user@host (step 5)
+CLIENT_ROOT = None         # set in main(): the folder the tools were copied to on an ssh client (step 5c)
 LINK_KIND = "local"        # set in main(): the network between server and client (tools/network_check.py)
 CONTAINER = "lt-server"
 SERVER_OPEN_FILES = 100000   # the server container's open-file limit (docker run --ulimit nofile)
@@ -129,6 +130,7 @@ import system_limits  # noqa: E402
 import network_check  # noqa: E402
 from plugins import client as client_location  # noqa: E402
 CLIENTS = client_location.available()
+from plugins.client import ssh as ssh_client  # noqa: E402
 from plugins.meter import scaphandre as scaphandre_meter  # noqa: E402
 from plugins.meter import psys as psys_meter  # noqa: E402
 from plugins.meter import tc66 as tc66_meter  # noqa: E402
@@ -610,7 +612,7 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
 def client(run_dir):
     """Where the load tool runs: a new client location plugin for one run (local, or ssh:user@host)."""
     if CLIENT.startswith("ssh:"):
-        return CLIENTS["ssh"](CLIENT[4:], run_dir, key=SSH_KEY)
+        return CLIENTS["ssh"](CLIENT[4:], run_dir, key=SSH_KEY, remote_root=CLIENT_ROOT)
     return CLIENTS["local"](TOOL_CPUS)
 
 
@@ -953,11 +955,16 @@ def main():
                            cwd=ROOT, check=True)
             subprocess.run([PY, "tools/prepare_environment.py", "verify", *env_args(cfg)], cwd=ROOT, check=True)
         if CLIENT.startswith("ssh:"):  # the client machine and the network, before anything is measured
-            global LINK_KIND
+            global LINK_KIND, CLIENT_ROOT
             try:
                 net = network_check.check(CLIENT[4:], SSH_KEY)
             except RuntimeError as e:
                 raise SystemExit(f"the client {CLIENT[4:]} does not answer over SSH: {e}")
+            try:                       # this machine's pinned tools, copied when they changed (step 5c)
+                CLIENT_ROOT, done = ssh_client.sync(CLIENT[4:], SSH_KEY)
+            except RuntimeError as e:
+                raise SystemExit(f"the client {CLIENT[4:]}: {e}")
+            say(f"client tools in {CLIENT_ROOT}: {done}")
             if a.server_host == "auto":
                 a.server_host = net["server_host"]
                 TOOL_URL = f"http://{a.server_host}:{PORT}/"

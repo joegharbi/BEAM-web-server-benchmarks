@@ -1,6 +1,6 @@
 # A pretend second machine for the load tools (design note step 5): SSH server, Python with requests, OpenSSL for wrk2,
 # iproute2 for a faked network delay (box.sh delay).
-# The repository is mounted read-only at the same path, so the tools' commands are the same as on the laptop.
+# Nothing of the repository: run.py copies the load tools in (step 5c), as for a real client.
 FROM debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-server python3 python3-requests libssl3t64 ca-certificates iproute2 \

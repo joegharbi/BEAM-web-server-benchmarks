@@ -3971,3 +3971,23 @@ class EchoWorkload(unittest.TestCase):
         for needle in ('"echo") base="$BENCHMARKS_DIR/echo"', "*/echo/*) echo echo ;;", "bench_add_variants SELECT_ECHO",
                        "bench_add_native SELECT_ECHO", "./tools/measure_echo.py", '"$RESULTS_DIR/echo"'):
             self.assertIn(needle, src)
+
+
+class ClientFiles(unittest.TestCase):
+    """Step 5c: what an ssh client gets copied is every file its tools' commands point at."""
+
+    def test_the_client_gets_what_the_tools_use(self):
+        from plugins.client import ssh
+        files = ssh.client_files()
+        for need in ("tools/remote_run.py", "experiments/load-tools/python_client.py",
+                     "experiments/load-tools/k6_http.js", "experiments/load-tools/k6_paced.js"):
+            self.assertIn(need, files)
+        self.assertTrue(all(len(d) == 64 for d in files.values()))          # sha256 of each
+
+    def test_paths_and_python_are_the_clients(self):
+        from plugins.client import ssh
+        c = ssh.Plugin("u@h", os.path.join(ROOT, "results", "x"), remote_root="/home/u/.cache/wseb-client")
+        self.assertEqual(c._map(sys.executable), "python3")
+        self.assertEqual(c._map(os.path.join(ROOT, "experiments", "load-tools", "bin", "oha")),
+                         "/home/u/.cache/wseb-client/experiments/load-tools/bin/oha")
+        self.assertTrue(c._map(os.path.join(ROOT, "results", "x", "raw")).startswith("/tmp/wseb-"))
