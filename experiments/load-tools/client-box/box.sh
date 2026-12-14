@@ -6,7 +6,9 @@
 #
 # Own network (wseb-client, 172.31.250.0/24): the box is 172.31.250.2, the laptop 172.31.250.1. CPUs 1 and 5 (the
 # tool CPUs). SSH key in ~/.cache/wseb-client-box (made once, never in the repository). Nothing is installed on the
-# laptop. What it cannot show: the box runs on the laptop, so the tools' CPU and energy still land in the laptop's
+# laptop. Native (non-Docker) servers: the laptop's firewall (ufw, incoming DROP) blocks the box from their port;
+# Docker's published ports pass. Allow it while testing, e.g.  sudo ufw allow from 172.31.250.0/24 to any port 8001
+# (and  sudo ufw delete allow from 172.31.250.0/24 to any port 8001  afterwards). What it cannot show: the box runs on the laptop, so the tools' CPU and energy still land in the laptop's
 # numbers; only a real second machine takes them out.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)

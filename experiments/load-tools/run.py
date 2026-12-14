@@ -433,10 +433,14 @@ def keep_sudo(stop):
         subprocess.run(["sudo", "-n", "-v"], capture_output=True)
 
 
+CLIENT_BOX = "wseb-client-box"   # the pretend client machine (client-box/box.sh): kept running when it is the client
+
+
 def env_args(cfg):
+    keep = ",".join(x for x in (cfg["ENV_KEEP_CONTAINERS"], CLIENT_BOX if CLIENT.startswith("ssh:") else "") if x)
     args = ["--governor", cfg["ENV_GOVERNOR"], "--turbo", cfg["ENV_TURBO"], "--cpu-speed", cfg["ENV_CPU_SPEED"] or "unchanged",
             "--power-profile", cfg["ENV_POWER_PROFILE"] or "unchanged", "--pause-timers", cfg["ENV_PAUSE_TIMERS"] or "none",
-            "--pause-services", cfg["ENV_PAUSE_SERVICES"], "--keep", cfg["ENV_KEEP_CONTAINERS"],
+            "--pause-services", cfg["ENV_PAUSE_SERVICES"], "--keep", keep,
             "--screen-brightness", cfg["ENV_SCREEN_BRIGHTNESS"], "--keyboard-light", cfg["ENV_KEYBOARD_LIGHT"],
             "--wifi", cfg["ENV_WIFI"], "--bluetooth", cfg["ENV_BLUETOOTH"], "--tcp-tw-reuse", cfg["ENV_TCP_TW_REUSE"]]
     return args + ([] if cfg["ENV_STOP_CONTAINERS"] == "1" else ["--no-stop-containers"])
@@ -933,6 +937,13 @@ def main():
             subprocess.run(["sudo", PY, "tools/prepare_environment.py", "apply", *env_args(cfg), "--state", state],
                            cwd=ROOT, check=True)
             subprocess.run([PY, "tools/prepare_environment.py", "verify", *env_args(cfg)], cwd=ROOT, check=True)
+        if CLIENT.startswith("ssh:"):  # the client machine must answer before anything is measured
+            probe = CLIENTS["ssh"](CLIENT[4:], out, key=SSH_KEY)
+            check = subprocess.run(probe.ssh + ["-o", "ConnectTimeout=5", CLIENT[4:], "true"], capture_output=True,
+                                   text=True)
+            if check.returncode != 0:
+                raise SystemExit(f"the client {CLIENT[4:]} does not answer over SSH: {check.stderr.strip()}")
+            say(f"client {CLIENT[4:]} answers over SSH; the tools send to {TOOL_URL}")
         if tc66_on:                  # before the settling, so the laptop settles with battery charging off
             global TC66_METER
             TC66_METER = METERS["tc66"](os.path.join(out, "tc66.txt"), a.tc66)
