@@ -11,6 +11,9 @@ Protocol from TheHWcave/TC66 (TC66C.py, MIT licence) and https://sigrok.org/wiki
 "getva" asks for one reading, the answer is 192 bytes AES-ECB with a fixed key. Same reading as
 experiments/tc66-check (checked there against psys, 13 Dec 2026). Needs pyserial and pycryptodome (in srv).
 Lines: "<unix time> <volts> <amps> <watts> <TC66's own energy counter, mWh>"; first line "# ..." describes them.
+Switches on the meter (from 14 Dec 2026): PD off (no trigger: charger and laptop agree on the voltage themselves) and
+PWR off (the meter runs from its data cable, not from the cable it measures, so its own use is not in the reading).
+The earlier TC66 runs (experiments/tc66-check, step 4, the idle overhead check) did not record the PWR position.
 """
 import os
 import signal
