@@ -60,6 +60,7 @@ import os
 import random
 import re
 import resource
+import shlex
 import shutil
 import signal
 import statistics
@@ -656,6 +657,33 @@ def save_console(path):
     return tee
 
 
+def version_names(tools):
+    """The tools whose versions are recorded (k6-paced is k6)."""
+    return [n for n in ("wrk2", "oha", "k6", "vegeta", "python") if n in tools or (n == "k6" and "k6-paced" in tools)]
+
+
+def client_tools(tools, out):
+    """Step 5d: every chosen tool must start on the ssh client as it does here (the same exit code, a version line).
+    Returns lines for tools.txt; stops with the reason when a tool does not start there."""
+    probe, lines, broken = client(out), [], []
+    for name in version_names(tools):
+        cmd = load_generator(name).version_command()
+        here = subprocess.run(cmd, capture_output=True, text=True)
+        there = subprocess.run(probe.ssh + [probe.target, shlex.join(probe._map(c) for c in cmd)],
+                               capture_output=True, text=True)
+        first = lambda r: ((r.stdout or r.stderr).strip().splitlines() or [""])[0]
+        if there.returncode != here.returncode or not first(there):
+            why = (there.stderr or there.stdout).strip().splitlines()
+            broken.append(f"{name}: {why[-1] if why else f'exit {there.returncode}'}")
+            continue
+        same = "" if first(there) == first(here) else f" (this machine: {first(here)})"
+        lines.append(f"{name} on the client: {first(there)}{same}")
+    if broken:
+        raise SystemExit(f"tools that do not start on the client {probe.target}:\n  " + "\n  ".join(broken) +
+                         ("\n  (python needs python3-requests there; wrk2 needs OpenSSL)"))
+    return lines
+
+
 def warm_up(tool, rate, seconds, conns, out):
     """Unmeasured load right after the server starts, so that no tool gets a cold server: the run's own load
     generator at the rate of the first level (docs/DESIGN_PLUGINS.md 4.5; experiments/defaults-check). The old
@@ -920,10 +948,9 @@ def main():
     rate_tools = [t for t in a.tools if t not in once]
     most = len(a.servers) * len(a.deploy) * a.repeats * ((len(levels) + len(a.load_percents)) * len(rate_tools) + len(once))
     with open(os.path.join(out, "tools.txt"), "w") as fh:          # exact versions; each run's command is in runs.jsonl
-        for name in ("wrk2", "oha", "k6", "vegeta", "python"):
-            if name in a.tools or (name == "k6" and "k6-paced" in a.tools):
-                v = subprocess.run(load_generator(name).version_command(), capture_output=True, text=True)
-                fh.write(f"{name}: {(v.stdout or v.stderr).strip().splitlines()[0]}\n")
+        for name in version_names(a.tools):
+            v = subprocess.run(load_generator(name).version_command(), capture_output=True, text=True)
+            fh.write(f"{name}: {(v.stdout or v.stderr).strip().splitlines()[0]}\n")
         pins = re.findall(r"^(OHA|K6|VEGETA|WRK2|LUAJIT)=(\S+)", open(os.path.join(HERE, "install.sh")).read(), re.M)
         fh.write("install.sh pins: " + ", ".join(f"{k}={v}" for k, v in pins) + "\n")
     if a.shape != "rate" and skipped:
@@ -965,6 +992,12 @@ def main():
             except RuntimeError as e:
                 raise SystemExit(f"the client {CLIENT[4:]}: {e}")
             say(f"client tools in {CLIENT_ROOT}: {done}")
+            found = client_tools(a.tools, out)         # each chosen tool starts there (step 5d)
+            with open(os.path.join(out, "tools.txt"), "a") as fh:
+                fh.write("".join(line + "\n" for line in found))
+            differ = [line for line in found if "(this machine:" in line]
+            say(f"client tools start: {', '.join(version_names(a.tools))}" +
+                (f"; different there: {'; '.join(differ)}" if differ else " (the same versions as here)"))
             if a.server_host == "auto":
                 a.server_host = net["server_host"]
                 TOOL_URL = f"http://{a.server_host}:{PORT}/"

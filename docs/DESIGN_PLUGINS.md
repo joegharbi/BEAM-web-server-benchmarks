@@ -87,6 +87,9 @@ Built (steps 5a, 5b):
   scripts to `~/.cache/wseb-client` there (92 MB, about 1.4 s over the pretend machine's network), only when a
   file changed (a list of SHA-256 sums is kept there). Both machines then run the very same binaries. oha, k6 and
   vegeta are self-contained; wrk2 needs OpenSSL there. The client must have the same processor kind (x86_64).
+- Then each chosen tool must start there as it does here (the same exit code, a version line; step 5d), else the
+  run stops before measuring and names what is missing. The client's versions go into `tools.txt`; a difference
+  (the client's own Python and requests) is recorded, not refused.
 - `tools/network_check.py`, run before the runs and saved as `network.json`: delay and jitter (20 pings; inside SSH
   where ping is blocked, which adds about 1 ms), speed (64 MB through SSH each way, a lower bound on fast links),
   the clock difference (recorded only), the server's address as the client sees it, and the link (ethernet,
@@ -206,7 +209,7 @@ Raw logs stay local (they describe the machine); only trimmed data is published.
 | 5b | Network check and the machine settings (4.2). | a faked delay is measured | done |
 | — | Battery settings (4.6). | charging off and restored on the laptop | done |
 | 5c | Client install: the framework copies its own pinned tools to the client (only when they changed). | the pretend machine, with nothing of the repository, runs every tool | done |
-| 5d | Before the runs, the client's tools and versions are checked. | a missing tool is refused before any run | next |
+| 5d | Before the runs, each chosen tool must start on the client as here; the client's versions go into `tools.txt`. | a client without OpenSSL and requests is refused before any run | done |
 | 5e | The second machine, when it is here. | the same server measured with one machine and with two | waits |
 | 6 | The HTTP and WebSocket campaigns run on the new core (meters, profiles); the old path is kept until a campaign result is reproduced. | one campaign config reproduced | |
 
