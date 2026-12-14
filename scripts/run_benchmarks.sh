@@ -1516,7 +1516,7 @@ csv.writer(sys.stdout).writerow([datetime.datetime.now(datetime.timezone.utc).is
 bench_write_plan() {
     [ -f "$RESULTS_DIR/plan.json" ] && return 0
     local -a levels
-    local seconds=null tool=python
+    local seconds=None tool=python
     if bench_uses_load_tool; then levels=("${http_rates[@]}"); seconds="$CFG_HTTP_SECONDS"; tool="$CFG_LOAD_TOOL"
     elif [[ $SUPER_QUICK_BENCH -eq 1 ]]; then levels=("${super_quick_http_requests[@]}")
     elif [[ $QUICK_BENCH -eq 1 ]]; then levels=("${quick_http_requests[@]}")
