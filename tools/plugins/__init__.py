@@ -14,10 +14,16 @@ import os
 import pkgutil
 
 
+# Used by experiments/load-tools/run.py only, not (yet) by this core: the psys meter has run.py's time-window
+# interface; the core's meters move onto it in step 6 of docs/DESIGN_PLUGINS.md.
+NOT_IN_CORE = {"meter": {"psys"}}
+
+
 def names(kind):
     """The plugins of one kind (deploy, workload, meter), by file name."""
     folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), kind)
-    return sorted(m.name for m in pkgutil.iter_modules([folder]) if not m.name.startswith("_"))
+    return sorted(m.name for m in pkgutil.iter_modules([folder])
+                  if not m.name.startswith("_") and m.name not in NOT_IN_CORE.get(kind, ()))
 
 
 def load(kind, name):

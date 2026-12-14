@@ -125,7 +125,8 @@ import system_limits  # noqa: E402
 from plugins import client as client_location  # noqa: E402
 CLIENTS = client_location.available()
 from plugins.meter import scaphandre as scaphandre_meter  # noqa: E402
-METERS = {"scaphandre": scaphandre_meter.Plugin}
+from plugins.meter import psys as psys_meter  # noqa: E402
+METERS = {"scaphandre": scaphandre_meter.Plugin, "psys": psys_meter.Plugin}
 
 LOADGENS = loadgen.available()          # name -> plugin class
 TOOLS = list(LOADGENS)                  # every load generator this script knows
@@ -480,6 +481,9 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
     cmd, env, stdout_file, stdin_text = gen.command(shape if fixed_rate else "rate", target, seconds, conns, raw)
     parse = gen.parse if gen.name != "idle" else None
     meter = start_meter(raw + ".scaphandre.json") if energy else None
+    psys = METERS["psys"](raw + ".psys.txt") if energy else None     # our own reader of the same counter (step 3b)
+    if psys:
+        psys.start()
     out = open(stdout_file, "w") if stdout_file else subprocess.DEVNULL
     err = open(raw + ".err", "w")
     counter = Recorder(server)
@@ -495,6 +499,8 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
     if meter:
         time.sleep(1.0)        # two more Scaphandre readings, so that its samples cover the run up to its end
         meter.stop()
+    if psys:
+        psys.stop()
     err.close()
     if out is not subprocess.DEVNULL:
         out.close()
@@ -511,6 +517,13 @@ def one_run(tool, target, seconds, conns, raw, server, energy, keep_raw, shape="
     power = None
     if meter:
         row.update(energies(meter, server, proc.pid, t0, t1))
+    if psys:
+        parts = {"server": server1 - server0, "tool": tool_cpu_s}
+        if server.proxies:
+            parts["proxy"] = proxy1 - proxy0
+        row.update(psys.window(t0, t1, parts))
+        if not keep_raw:
+            os.remove(psys.output_file)
         try:
             power = meter.power_series(CONTAINER, server.id)
         except Exception as err:                       # the series are an extra: never lose a run over them
@@ -737,11 +750,15 @@ def show(n, row):
     if row["tool"] == "idle":
         en = (f", energy server {row['server_energy_j']:.1f} J laptop {row['host_energy_j']:.0f} J "
               f"({row['host_power_w']:.1f} W)") if "server_energy_j" in row else ""
+        if row.get("psys_host_energy_j") is not None:
+            en += f", psys laptop {row['psys_host_energy_j']:.0f} J"
         return say(f"{head}: no load, CPU server {row['server_cpu_s']:.2f} s{en}")
     vs = f" ({row['rate_vs_target_pct']:+.1f} %)" if "rate_vs_target_pct" in row else ""
     cv = f", steady ±{row['rate_cv_pct']:.1f} %" if row.get("rate_cv_pct") is not None else ""
     en = (f", energy tool {row['tool_energy_j']:.1f} J server {row['server_energy_j']:.1f} J "
           f"laptop {row['host_energy_j']:.0f} J") if "tool_energy_j" in row else ""
+    if row.get("psys_host_energy_j") is not None:
+        en += f" (psys: server {row.get('psys_server_energy_j') or 0:.1f} J laptop {row['psys_host_energy_j']:.0f} J)"
     if "proxy_cpu_s" in row:
         en += f", docker-proxy CPU {row['proxy_cpu_s']:.2f} s" + \
               (f" {row['proxy_energy_j']:.1f} J" if "proxy_energy_j" in row else "")
