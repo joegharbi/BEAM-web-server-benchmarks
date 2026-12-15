@@ -4833,6 +4833,17 @@ class Doctor(unittest.TestCase):
                     if row[0] == "fail":
                         self.assertTrue(row[2], f"{kind}/{card.key}: a failing check must say what to do")
 
+    def test_busy_programs_are_named(self):
+        import doctor
+        hog = subprocess.Popen([sys.executable, "-c", "while True: pass"])
+        try:
+            state, what, fix = doctor.quiet_check(1.0)
+        finally:
+            hog.kill(); hog.wait()
+        self.assertEqual(state, "warn")
+        self.assertIn("python", what)                                       # the busy program, by name
+        self.assertTrue(fix)
+
     def test_other_meters_are_shown_but_not_counted(self):
         r = self.run_doctor("campaigns/custom.config", "--set", "METERS=scaphandre TC66_PORT=/dev/nope")
         self.assertIn("Other meters", r.stdout)

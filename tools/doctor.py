@@ -3,7 +3,7 @@
 
     python3 tools/doctor.py [CONFIG] [--set "KEY=VALUE ..."]
 
-Checks the settings, the machine (Docker, sudo, disk, charger, the server images) and every plugin the settings
+Checks the settings, the machine (Docker, sudo, disk, charger, busy programs, the server images) and every plugin the settings
 choose: each plugin says itself what it needs (its class method check(), tools/plugins/__init__.py), so a new
 plugin brings its own check. Every problem comes with what to do. Exit 1 when something would stop the run.
 """
@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bench_config  # noqa: E402
 import plugins  # noqa: E402
+import readiness  # noqa: E402
 import ui  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -79,7 +80,22 @@ def machine_checks(cfg):
                     "plug in the charger"))
     elif online:
         out.append(("ok", "the charger is plugged in", ""))
+    out.append(quiet_check(float(os.environ.get("BENCH_DOCTOR_QUIET_SECONDS", "3"))))
     return out
+
+
+def quiet_check(seconds=3.0):
+    """Which programs use CPU right now: a run measures the machine at rest and asks you to close them."""
+    import time
+    before, t0 = readiness.process_cpu_ticks(), time.monotonic()
+    time.sleep(seconds)
+    busy = [(n, p) for n, p in readiness.busy_programs(before, readiness.process_cpu_ticks(), time.monotonic() - t0,
+                                                       skip={os.getpid()}) if p > readiness.QUIET_LIMIT_PERCENT]
+    if not busy:
+        return ("ok", f"nothing else is busy (looked for {seconds:g} s)", "")
+    shown = ", ".join(f"{n} {p:g}%" for n, p in busy[:5]) + (f" and {len(busy) - 5} more" if len(busy) > 5 else "")
+    return ("warn", f"busy right now (% of one core): {shown}",
+            "close them before a measurement you publish; the run asks again at rest")
 
 
 def server_checks(cfg, docker_ok):
