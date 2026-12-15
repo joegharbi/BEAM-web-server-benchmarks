@@ -45,6 +45,12 @@ def _at(samples, t):
 
 
 class Plugin:
+    # What `make help` says about it (read from this file, never imported for that)
+    about = ("Our own reader of the laptop's whole energy counter (RAPL psys) every 0.5 s; the server's share by "
+             "its CPU time; adds its own columns; if it cannot start, they stay empty and the run goes on")
+    needs = ("the RAPL psys counter (most Intel laptops)", "root, through sudo")
+    settings = ()
+    usage = "METERS=scaphandre psys"
     name = "psys"
 
     def __init__(self, output_file, python=sys.executable):

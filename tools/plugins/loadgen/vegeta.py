@@ -8,6 +8,11 @@ from . import LoadGenerator
 
 
 class Plugin(LoadGenerator):
+    # What `make help` says about it (read from this file, never imported for that)
+    about = "A fixed rate; latency counted from when each request went"
+    needs = ("vegeta (experiments/load-tools/install.sh)",)
+    settings = ("HTTP_RATES", "HTTP_SECONDS", "HTTP_CONNECTIONS")
+    usage = "LOAD_TOOL=vegeta"
     name = "vegeta"
     shapes = ("rate",)
     # Not corrected: vegeta's clock starts when a request is actually sent (lib/attack.go). It adds senders

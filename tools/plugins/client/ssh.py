@@ -84,6 +84,14 @@ def sync(target, key=None):
 
 
 class Plugin(Client):
+    # What `make help` says about it (read from this file, never imported for that)
+    about = "The load tool on a second machine over SSH, so its CPU and energy stay out of the measured machine"
+    needs = ("an SSH login with a key, no password (ssh-copy-id)",
+             "Python 3 on the client",
+             "the same processor kind (x86_64)",
+             "a load tool, not python (LOAD_TOOL)")
+    settings = ("CLIENT", "SSH_KEY", "SERVER_HOST", "LINK")
+    usage = "CLIENT=ssh:user@address"
     name = "ssh"
     local = False
 

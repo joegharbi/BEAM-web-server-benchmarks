@@ -108,6 +108,11 @@ def http_max_workers_label(args):
 
 
 class Plugin(Workload):
+    # What `make help` says about it (read from this file, never imported for that)
+    about = "HTTP GET requests to static and dynamic pages"
+    needs = ("a server that answers GET / with 200",)
+    settings = ("HTTP_REQUESTS", "LOAD_TOOL", "HTTP_RATES", "HTTP_SECONDS", "HTTP_CONNECTIONS")
+    usage = "MEASURE=static dynamic"
     name = "HTTP"
     columns = csv_columns.HTTP_COLUMNS
     rate_unit = "req/s"

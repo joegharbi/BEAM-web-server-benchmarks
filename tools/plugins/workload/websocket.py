@@ -100,6 +100,11 @@ async def echo_once(url):
 
 
 class Plugin(Workload):
+    # What `make help` says about it (read from this file, never imported for that)
+    about = "WebSocket echo messages: bursts, a steady stream, many clients, large messages"
+    needs = ("a server that echoes WebSocket messages",)
+    settings = ("WS_BURST_CLIENTS", "WS_STREAM_CLIENTS", "WS_CONCURRENCY_CLIENTS", "WS_PAYLOAD_CLIENTS")
+    usage = "MEASURE=websocket  (also concurrency, payload)"
     name = "WebSocket"
     columns = csv_columns.WS_COLUMNS
     rate_unit = "msg/s"

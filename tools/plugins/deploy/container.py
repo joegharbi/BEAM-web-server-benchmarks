@@ -86,6 +86,11 @@ def collect_resources_docker_stats(container_name, stop_event, docker_path, inte
 
 
 class Plugin(Deploy):
+    # What `make help` says about it (read from this file, never imported for that)
+    about = "The server's image in a Docker container (default)"
+    needs = ("Docker, answering for your user (the docker group)",)
+    settings = ("DEPLOY",)
+    usage = "DEPLOY=container"
     label = "Docker start"
 
     def start(self):

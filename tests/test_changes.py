@@ -18,6 +18,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+PY = sys.executable
 
 # The tests never touch the real native/ copies: the run script and native_server use this folder
 os.environ["MEASURE_NATIVE_DIR"] = tempfile.mkdtemp(prefix="wseb-test-native-")
@@ -1620,8 +1621,8 @@ class WhatToMeasure(unittest.TestCase):
         self.assertIn("= 2 static × 2 levels", out)
 
     def test_profiles_reach_the_plan(self):
-        # Step 6e: pieces stacked in the file; smoke after oha-rates leaves one rate
-        rc, out = self.run_until_plan("USE=oha-rates smoke\nMEASURE=static\nSERVERS=st-a st-b\n")
+        # Step 6e: pieces stacked in the file; smoke after fixed-rates leaves one rate
+        rc, out = self.run_until_plan("USE=load/fixed-rates size/smoke\nMEASURE=static\nSERVERS=st-a st-b\n")
         self.assertIn("= 2 static × 1 level", out)
 
     def test_unknown_name_stops_before_anything(self):
@@ -4378,8 +4379,112 @@ class ClientInCampaigns(unittest.TestCase):
         self.assertLess(i, src.index("energy = meter.energy(name, energy_id, start_time, end_time)"))
 
 
+class PluginCatalog(unittest.TestCase):
+    """Every plugin describes itself (about, needs, settings, usage); the config checks and make help read that."""
+
+    def test_every_plugin_has_a_card(self):
+        import plugins
+        for kind in plugins.KINDS:
+            cards = plugins.catalog(kind)
+            self.assertTrue(cards, kind)
+            for c in cards:
+                self.assertFalse(c.problems, f"{kind}/{c.key}: {c.problems}")
+                self.assertTrue(c.usage, f"{kind}/{c.key}")
+                for key in c.settings:
+                    import bench_config
+                    self.assertIn(key, bench_config.SCHEMA, f"{kind}/{c.key} names an unknown setting {key}")
+
+    def test_card_names_match_the_code(self):
+        # the catalog reads the files without importing them; the names must be the ones the code uses
+        import plugins
+        from plugins import client, loadgen
+        self.assertEqual(sorted(c.key for c in plugins.catalog("loadgen")), sorted(loadgen.available()))
+        self.assertEqual(sorted(c.key for c in plugins.catalog("client")), sorted(client.available()))
+        for kind in ("deploy", "workload"):
+            self.assertEqual([c.key for c in plugins.catalog(kind)], plugins.names(kind))
+
+    def test_config_checks_come_from_the_catalog(self):
+        import bench_config
+        import plugins
+        for name in plugins.selectable("loadgen"):
+            self.assertEqual(bench_config.parse(f"LOAD_TOOL={name}\n")["LOAD_TOOL"], name)
+        self.assertNotIn("idle", plugins.selectable("loadgen"))                 # experiments only
+        with self.assertRaises(bench_config.ConfigError) as e:
+            bench_config.parse("LOAD_TOOL=ohaa\n")
+        self.assertIn("make help TOPIC=load", str(e.exception))
+        primary = [c.key for c in plugins.catalog("meter") if c.primary]
+        self.assertEqual(primary, ["scaphandre"])
+        for meters, ok in (("scaphandre psys tc66", True), ("psys", False), ("scaphandre nope", False),
+                           ("scaphandre scaphandre", False)):
+            if ok:
+                bench_config.parse(f"METERS={meters}\n")
+            else:
+                with self.assertRaises(bench_config.ConfigError):
+                    bench_config.parse(f"METERS={meters}\n")
+        merged = bench_config.with_settings("MEASURE=static\n", "LOAD_TOOL=ohaa METERS=scaphandre tc6")
+        with self.assertRaises(bench_config.ConfigError) as e:
+            bench_config.parse(merged)
+        for part in ("SET: LOAD_TOOL=ohaa", "did you mean oha?", "SET: METERS=scaphandre tc6", "did you mean tc66?"):
+            self.assertIn(part, str(e.exception))                     # where it came from, and the near name
+        self.assertEqual(set(bench_config.SCHEMA["LOAD_TOOL"]["options"]), set(plugins.selectable("loadgen")))
+        self.assertEqual(set(bench_config.SCHEMA["METERS"]["options"]), set(plugins.selectable("meter")))
+
+
+class HelpTopics(unittest.TestCase):
+    """make help TOPIC=<topic | SETTING | plugin>: every topic, setting and plugin has a page, and nothing breaks."""
+
+    def page(self, word, plain=False):
+        env = dict(os.environ, COLUMNS="80")
+        if plain:
+            env["NO_COLOR"] = "1"
+        r = subprocess.run([PY, "tools/ui.py", "topic", word], cwd=ROOT, capture_output=True, text=True, env=env,
+                           timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr, "")
+        return r.stdout
+
+    def test_every_topic_renders(self):
+        import help_topics
+        for name, t in help_topics.TOPICS.items():
+            out = self.page(name)
+            self.assertIn(t["title"], out)
+            for key in t.get("settings", ()):
+                self.assertIn(key, out, name)
+            for other in t.get("see", ()):
+                self.assertIn(other, help_topics.TOPICS)
+
+    def test_every_plugin_kind_and_setting_is_reachable(self):
+        import bench_config
+        import help_topics
+        import plugins
+        for kind in plugins.KINDS:
+            self.assertIsNotNone(help_topics.topic_of_kind(kind), kind)
+        self.assertEqual(help_topics.find("METERS"), ("setting", "METERS"))
+        self.assertEqual(help_topics.find("meters"), ("topic", "meters"))
+        self.assertEqual(help_topics.find("oha"), ("plugin", ("loadgen", "oha")))
+        self.assertEqual(help_topics.find("client"), ("topic", "ssh"))
+        for key in bench_config.SCHEMA:
+            self.assertEqual(help_topics.find(key), ("setting", key))
+        self.assertIn("METERS", self.page("METERS"))
+        self.assertIn("Needs", self.page("tc66"))
+
+    def test_unknown_word_suggests(self):
+        out = self.page("sshh")
+        self.assertIn("Did you mean: ssh", out)
+        self.assertIn("Help topics", out)
+
+    def test_plain_text_and_make(self):
+        self.assertIn("ssh-copy-id", self.page("ssh", plain=True))
+        r = subprocess.run(["make", "-s", "help", "TOPIC=ssh"], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        self.assertIn("ssh-copy-id", r.stdout)
+        overview = subprocess.run(["make", "-s", "help"], cwd=ROOT, capture_output=True, text=True).stdout
+        import help_topics
+        for name in help_topics.TOPICS:                     # the overview names every topic
+            self.assertIn(name, overview)
+
+
 class Profiles(unittest.TestCase):
-    """Step 6e: USE="piece piece ..." stacks ready-made pieces of settings (configs/profiles/)."""
+    """Step 6e: USE="piece piece ..." stacks ready-made pieces of settings (configs/pieces/<kind>/)."""
 
     def setUp(self):
         import bench_config
@@ -4393,40 +4498,46 @@ class Profiles(unittest.TestCase):
         cfg, _ = self.bc.load(path)
         return {k: v for k, v in cfg.items() if k not in ("USE", "SHUFFLE_SEED")}
 
-    def test_every_piece_is_valid(self):
+    def test_every_piece_is_valid_and_named_by_kind(self):
         names = self.bc.profile_names()
-        for must in ("python-classic", "oha-rates", "scaphandre-only", "all-meters", "one-machine", "two-machines",
-                     "smoke", "check", "paper"):
+        for must in ("load/fixed-rates", "load/fixed-requests", "size/smoke"):
             self.assertIn(must, names)
         for name in names:
-            self.assertTrue(self.bc.read_profile(name), name)
-        self.assertIn("oha-rates", self.bc.profiles_text())
+            self.assertRegex(name, r"^[a-z0-9-]+/[a-z0-9-]+$")
+            settings = self.bc.read_profile(name)
+            self.assertGreaterEqual(len(settings), 2, f"{name}: one setting needs no piece, SET does it")
+        kinds = {r[0] for r in self.bc.profiles_rows()}
+        self.assertTrue({"Load", "Size"} <= kinds, kinds)
+
+    def test_bare_name_when_unique(self):
+        self.assertEqual(self.resolved("USE=smoke\n"), self.resolved("USE=size/smoke\n"))
 
     def test_reference_rebuilt_from_pieces(self):
         with open(os.path.join(ROOT, "campaigns", "check", "reference.config")) as fh:
             ref = fh.read()
         own = "\n".join(ln for ln in ref.splitlines() if ln.split("=", 1)[0] in
                         ("MACHINE", "ENV_CPU_SPEED", "MEASURE", "SERVERS", "VARIANTS", "DEPLOY", "IDLE_SECONDS",
-                         "HTTP_REQUESTS"))
-        self.assertEqual(self.resolved(ref), self.resolved("USE=python-classic scaphandre-only check\n" + own + "\n"))
+                         "HTTP_REQUESTS", "METERS", "REPEATS"))
+        self.assertEqual(self.resolved(ref), self.resolved("USE=load/fixed-requests\n" + own + "\n"))
 
     def test_order_later_piece_then_file_then_command_line(self):
-        cfg = self.resolved("USE=oha-rates smoke\n")
+        cfg = self.resolved("USE=load/fixed-rates size/smoke\n")
         self.assertEqual((cfg["LOAD_TOOL"], cfg["HTTP_RATES"], cfg["HTTP_SECONDS"]), ("oha", "1000", "10"))
-        cfg = self.resolved("USE=smoke oha-rates\n")
+        cfg = self.resolved("USE=size/smoke load/fixed-rates\n")
         self.assertEqual((cfg["HTTP_RATES"], cfg["HTTP_SECONDS"]), ("1000 5000 10000", "60"))
-        self.assertEqual(self.resolved("USE=smoke\nREPEATS=4\n")["REPEATS"], "4")             # the file wins
-        merged = self.bc.with_settings("USE=smoke\nREPEATS=4\n", "REPEATS=2 USE=paper")
+        self.assertEqual(self.resolved("USE=size/smoke\nREPEATS=4\n")["REPEATS"], "4")        # the file wins
+        merged = self.bc.with_settings("USE=size/smoke\nREPEATS=4\n", "REPEATS=2 USE=load/fixed-rates")
         self.assertEqual(self.resolved(merged)["REPEATS"], "2")                               # SET wins over all
 
     def test_saved_file_has_every_value_and_says_where(self):
-        text = self.bc.with_profiles("USE=all-meters\nREPEATS=2\n")
-        self.assertIn("# From profile all-meters (USE):\nMETERS=scaphandre psys tc66", text)
+        text = self.bc.with_profiles("USE=load/fixed-rates\nREPEATS=2\n")
+        self.assertIn("# From piece load/fixed-rates (USE):\nLOAD_TOOL=oha", text)
         self.assertEqual(self.bc.with_profiles(text), text)                                  # resuming: the same
 
     def test_mistakes(self):
-        for text, words in (("USE=nope\n", "no profile 'nope'"), ("USE=two-machines oha-rates\n", "placeholder"),
-                            ("USE=Bad_Name\n", "not a profile name")):
+        for text, words in (("USE=nope\n", "no piece 'nope'"), ("USE=size/smok\n", "did you mean size/smoke"),
+                            ("USE=load/fixed-rates\nCLIENT=ssh:user@address\n", "example address"),
+                            ("USE=Bad_Name\n", "not a piece name")):
             with self.assertRaises(self.bc.ConfigError) as e:
                 self.resolved(text)
             self.assertIn(words, str(e.exception))
@@ -4435,13 +4546,13 @@ class Profiles(unittest.TestCase):
             fh.write("ENV_WIFI=off\nUSE=smoke\n")
         with self.assertRaises(self.bc.ConfigError) as e:
             self.resolved("USE=mine.config\n")
-        self.assertIn("ENV_WIFI, USE cannot be in a profile", str(e.exception))
+        self.assertIn("ENV_WIFI, USE cannot be in a piece", str(e.exception))
         with open(own, "w") as fh:
             fh.write("REPEATS=7\n")
         self.assertEqual(self.resolved("USE=mine.config\n")["REPEATS"], "7")                 # a piece of your own
 
-    def test_two_machines_with_a_real_client(self):
-        cfg = self.resolved("USE=oha-rates two-machines\nCLIENT=ssh:bench@10.0.0.2\n")
+    def test_second_machine_with_a_real_client(self):
+        cfg = self.resolved("USE=load/fixed-rates\nCLIENT=ssh:bench@10.0.0.2\n")
         self.assertEqual((cfg["CLIENT"], cfg["LOAD_TOOL"]), ("ssh:bench@10.0.0.2", "oha"))
 
     def test_old_campaign_files_unchanged(self):
@@ -4453,18 +4564,19 @@ class Profiles(unittest.TestCase):
                 self.bc.load(path)
 
     def test_make_passes_use_and_set(self):
-        out = subprocess.run(["make", "-n", "run", "USE=oha-rates smoke", "SET=REPEATS=2"], cwd=ROOT,
+        out = subprocess.run(["make", "-n", "run", "USE=load/fixed-rates size/smoke", "SET=REPEATS=2"], cwd=ROOT,
                              capture_output=True, text=True).stdout
-        self.assertIn("--set 'USE=oha-rates smoke' --set 'REPEATS=2'", out)
-        shown = subprocess.run(["make", "-s", "show", "USE=all-meters"], cwd=ROOT, capture_output=True, text=True).stdout
-        self.assertRegex(shown, r"METERS\s+scaphandre psys tc66\s+piece all-meters")    # the value and where it is from
+        self.assertIn("--set 'USE=load/fixed-rates size/smoke' --set 'REPEATS=2'", out)
+        shown = subprocess.run(["make", "-s", "show", "USE=load/fixed-rates"], cwd=ROOT, capture_output=True,
+                               text=True).stdout
+        self.assertRegex(shown, r"LOAD_TOOL\s+oha\s+piece load/fixed-rates")        # the value and where it is from
         d = tempfile.mkdtemp()
         saved = os.path.join(d, "mine.config")
-        subprocess.run(["make", "-s", "show", "USE=all-meters", f"SAVE={saved}"], cwd=ROOT, capture_output=True)
+        subprocess.run(["make", "-s", "show", "USE=load/fixed-rates", f"SAVE={saved}"], cwd=ROOT, capture_output=True)
         with open(saved) as fh:
-            self.assertIn("METERS=scaphandre psys tc66", fh.read())                   # SAVE keeps it as a campaign
-        again = subprocess.run(["make", "-s", "show", "USE=all-meters", f"SAVE={saved}"], cwd=ROOT, capture_output=True,
-                               text=True)
+            self.assertIn("LOAD_TOOL=oha", fh.read())                                  # SAVE keeps it as a campaign
+        again = subprocess.run(["make", "-s", "show", "USE=load/fixed-rates", f"SAVE={saved}"], cwd=ROOT,
+                               capture_output=True, text=True)
         self.assertNotEqual(again.returncode, 0)                                          # never overwritten
         shutil.rmtree(d)
 

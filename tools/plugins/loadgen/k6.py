@@ -7,6 +7,11 @@ from . import LoadGenerator
 
 
 class Plugin(LoadGenerator):
+    # What `make help` says about it (read from this file, never imported for that)
+    about = "A fixed rate; latency counted from when each request went"
+    needs = ("k6 (experiments/load-tools/install.sh)",)
+    settings = ("HTTP_RATES", "HTTP_SECONDS", "HTTP_CONNECTIONS")
+    usage = "LOAD_TOOL=k6"
     name = "k6"
     shapes = ("rate", "clients", "burst")
     latency_corrected = False

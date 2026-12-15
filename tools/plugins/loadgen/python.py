@@ -7,6 +7,12 @@ from . import LoadGenerator
 
 
 class Plugin(LoadGenerator):
+    # What `make help` says about it (read from this file, never imported for that)
+    about = ("The framework's own client: HTTP_REQUESTS requests per level, as fast as it can (at most about 800 "
+             "per second); kept to repeat the published results")
+    needs = ("nothing extra (Python of the srv environment)",)
+    settings = ("HTTP_REQUESTS", "HTTP_MAX_WORKERS", "HTTP_CONNECTION")
+    usage = "LOAD_TOOL=python"
     name = "python"
     shapes = ("rate",)
     fixed_rate = False

@@ -125,6 +125,11 @@ async def warm_up(host, port, seconds):
 
 
 class Plugin(Workload):
+    # What `make help` says about it (read from this file, never imported for that)
+    about = "Plain TCP echo: one message per connection, as fast as possible, bursts, a steady stream"
+    needs = ("a server that echoes what it gets over TCP",)
+    settings = ("ECHO_CONNECT_CLIENTS", "ECHO_NOSLEEP_CLIENTS", "ECHO_BURST_CLIENTS", "ECHO_STREAM_CLIENTS")
+    usage = "MEASURE=echo"
     name = "Echo"
     columns = csv_columns.ECHO_COLUMNS
     rate_unit = "msg/s"

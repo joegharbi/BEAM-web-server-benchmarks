@@ -6,6 +6,12 @@ from . import LoadGenerator
 
 
 class Plugin(LoadGenerator):
+    # What `make help` says about it (read from this file, never imported for that)
+    about = ("A fixed rate; latency counted from when each request should have gone (no coordinated omission); "
+             "recommended")
+    needs = ("oha (experiments/load-tools/install.sh)",)
+    settings = ("HTTP_RATES", "HTTP_SECONDS", "HTTP_CONNECTIONS")
+    usage = "LOAD_TOOL=oha"
     name = "oha"
     shapes = ("rate", "clients", "burst", "connections")
     latency_corrected = True

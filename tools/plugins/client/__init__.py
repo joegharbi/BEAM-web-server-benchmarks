@@ -1,8 +1,8 @@
 """Client location plugins: where the load tool runs (design note docs/DESIGN_PLUGINS.md, section 4.2).
 
 Each module has a class `Plugin(Client)`. A client location starts the load tool's command, lets it write its output
-into the given files, and waits for it. Today only `local` (this machine, on the tool's CPUs); `ssh` (another
-machine) comes in step 5. A new location is one new file here.
+into the given files, and waits for it: `local` (this machine, on the tool's CPUs) or `ssh` (another machine).
+A new location is one new file here.
 """
 import importlib
 import os

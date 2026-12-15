@@ -36,20 +36,20 @@ Verify: `make check-tools`
 ## Quick Start
 
 ```bash
-make init              # venv + deps + build + health check
-make run-super-quick   # Fast validation (1 request count per container)
-make run-quick         # 3 request counts per container
-make run-all           # Full suite (static, dynamic, websocket, echo)
-make graph             # Interactive result visualization
+make init                                                   # once: Python environment, server images, checks
+make run USE=size/smoke SET="SERVERS=st-erlang-pure-29-1-1"   # a first measurement of a few minutes
+make run CONFIG=campaigns/paper/static.config               # a whole campaign (campaigns/README.md)
+make graph                                                  # the graph window
 ```
 
-Step-by-step: `make setup` → `make build` → `make check-health` → `make run-quick`
+`make help` lists the main commands. `make help TOPIC=<topic>` explains one subject with its steps, plugins,
+settings and examples: `start`, `measure`, `load`, `meters`, `ssh` (a second machine), `deploy`, `machine`,
+`pieces`, `running`, `results`. It also explains one setting (`make help TOPIC=METERS`) or one plugin
+(`make help TOPIC=oha`). `make profiles` lists the machine profiles and the ready-made pieces of settings.
 
-Benchmark root can be overridden (default remains `benchmarks/`):
-
-```bash
-make run BENCHMARKS_DIR=benchmarks
-```
+The text of the plugins comes from their own files: every plugin (`tools/plugins/<kind>/<name>.py`) states what
+it is, what it needs, the settings it reads and how to choose it (see `tools/plugins/__init__.py`), so a new
+plugin appears in the help and in the config checks by itself.
 
 ## Controlled measurements with a config file
 
@@ -424,7 +424,7 @@ Steps:
 1. Create `benchmarks/<type>/<lang>/<framework>/<container>/` with a `Dockerfile`.
 2. Follow the contract above: bundle under `/app`, `/start.sh` with `$APP_DIR`, `PORT` (default 8001)
    and `EXPOSE 8001`, only the server running. Ensure ulimit 100000 (health check enforces this).
-3. Run `make build` → `make check-health` → `make run-super-quick`.
+3. Run `make build` → `make check-health` → `make run USE=size/smoke SET="SERVERS=<your server>"`.
 
 ## Commands
 
@@ -433,7 +433,7 @@ Steps:
 | Build          | `make build`                    |
 | Health check   | `make check-health` (no build; use after `make build`) |
 | Container test | `make test` (build + health check; run before long `make run`) |
-| Benchmarks     | `make run-quick`, `make run-all`|
+| Benchmarks     | `make run CONFIG=<file>`, `make run USE=size/smoke SET="SERVERS=<name>"` |
 | Graphs         | `make graph`                    |
 | Clean results  | `make clean-results`            |
 | List every measurement | `make index`: rebuilds `results/index.json` (every folder: config, status running / finished / unfinished / abandoned, dates, machine, counts) and lists them; runs keep it up to date themselves |
@@ -444,7 +444,7 @@ Steps:
 | Empty benchmarks| `make clean-benchmarks CONFIRM=1` |
 | Full reset     | `make clean-nuclear CONFIRM=1`  |
 
-Port: `HOST_PORT=9001 make check-health` (default 8001). Full clean options: [docs/CONFIGURATION_AUDIT.md](docs/CONFIGURATION_AUDIT.md) or `make help`.
+Port: `HOST_PORT=9001 make check-health` (default 8001). Full clean options: [docs/CONFIGURATION_AUDIT.md](docs/CONFIGURATION_AUDIT.md) or `make help-all`.
 
 ## Documentation
 

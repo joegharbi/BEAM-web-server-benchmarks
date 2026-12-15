@@ -24,6 +24,7 @@ import glob
 import json
 import os
 import shlex
+import shutil
 import signal
 import statistics
 import sys
@@ -974,50 +975,22 @@ def watch(folder=None, console=None):
 # ---------------------------------------------------------------- make profiles / make show / make help-all
 
 def profiles(console=None):
+    """make profiles: the machine profiles (MACHINE=) and the pieces (USE=), each with what it is for."""
     import bench_config
+    machines = bench_config.machine_profile_rows()
     rows = bench_config.profiles_rows()
-    if console is None:
-        kind = None
-        for k, name, about, settings in rows:
-            if k != kind:
-                print(f"\n{k}")
-                kind = k
-            print(f"  {name:<16} {about}")
-            print(f"  {'':<16} {'  '.join(f'{a}={b}' for a, b in settings.items())}")
-        print('\nUse them with: make run CONFIG=<file> USE="piece piece"  (a later piece wins; the file and SET win over all)')
-        return
-    if console.width < 110:                            # narrow: one block per piece, under its kind
-        name_w = max(len(r[1]) for r in rows) + 2
-        kind = None
-        for k, name, about, settings in rows:
-            if k != kind:
-                console.print(("\n" if kind else "") + f"[bold cyan]{k}[/]")
-                kind = k
-            g = Table.grid(padding=(0, 0, 0, 2))
-            g.add_column(no_wrap=True, width=name_w, style="bold")
-            g.add_column(overflow="fold")
-            g.add_row(name, about)
-            g.add_row("", Text("  ".join(f"{a}={b}" for a, b in settings.items()), style="dim"))
-            console.print(g)
-        console.print()
-        console.print('Use them with [bold]make run USE="piece piece"[/] (with or without CONFIG). A later piece wins '
-                      'over an earlier one; the file and SET win over every piece. [bold]make show[/] prints the result.')
-        return
-    t = Table(box=None, padding=(0, 2), show_header=True, header_style="bold cyan", pad_edge=False)
-    t.add_column("Kind", style="bold", no_wrap=True)
-    t.add_column("Piece", style="bold cyan", no_wrap=True)
-    t.add_column("What it is for", overflow="fold", ratio=3)
-    t.add_column("Sets", style="dim", overflow="fold", ratio=2)
-    kind = None
-    for k, name, about, settings in rows:
-        if kind is not None and k != kind:
-            t.add_row("", "", "", "")
-        t.add_row(k if k != kind else "", name, about, "\n".join(f"{a}={b}" for a, b in settings.items()))
-        kind = k
-    console.print(t)
-    console.print()
-    console.print('Use them with [bold]make run CONFIG=<file> USE="piece piece"[/] (or without CONFIG). A later piece '
-                  'wins over an earlier one; the file and SET win over every piece. [bold]make show[/] prints the result.')
+    w = Writer(console)
+    w.section("Machine profiles", "MACHINE=<name>: how the machine is prepared and when it is ready (configs/machine/)")
+    w.pairs([(name, about) for name, about in machines])
+    w.section("Pieces", "USE=\"kind/name ...\": a few settings with one purpose, stacked (configs/pieces/<kind>/)")
+    name_w = max([len(r[1]) for r in rows] + [10]) + 2
+    for _, name, about, settings in rows:
+        w.pairs([(name, about)], sub="  ".join(f"{a}={b}" for a, b in settings.items()), key_w=name_w)
+    w.blank()
+    w.para("A later piece wins over an earlier one; the config file wins over every piece, and SET over all. "
+           "Single settings need no piece: SET=\"METERS=scaphandre psys\". make show prints the result; "
+           "make help TOPIC=pieces explains more.")
+    return 0
 
 
 def show(config, settings="", every=False, console=None):
@@ -1057,6 +1030,213 @@ def show(config, settings="", every=False, console=None):
     if not every:
         say(console, "info", f"{defaults} more settings keep their default values (make show ALL=1 lists every one; "
                              "docs/CONFIG.md explains each).")
+    return 0
+
+
+class Writer:
+    """Help text on a rich console, or as plain text (a pipe, NO_COLOR, no rich): the same calls for both."""
+
+    def __init__(self, console):
+        self.c = console
+        self.width = console.width if console is not None else min(100, shutil.get_terminal_size((100, 24)).columns)
+
+    def _wrap(self, text, indent=0, first=""):
+        import textwrap
+        return textwrap.fill(text, width=max(40, self.width), initial_indent=" " * indent + first,
+                             subsequent_indent=" " * (indent + len(first)))
+
+    def title(self, text, sub=""):
+        if self.c is None:
+            print(text + (f"  ({sub})" if sub else ""))
+            print("=" * min(len(text), self.width))
+        else:
+            self.c.print(Text.assemble((text, "bold"), ("  " + sub if sub else "", "dim")))
+
+    def help_text(self, text):
+        """A setting's help (bench_config.SCHEMA): its sentences as one paragraph, its indented lists as lists."""
+        import re
+        paras, items = [], []
+        for line in text.split("\n"):
+            m = re.match(r"^  (\S+)\s{2,}(.*)$", line)
+            if m:
+                items.append([m.group(1), m.group(2).strip()])
+            elif line.startswith("   ") and items:
+                items[-1][1] += " " + line.strip()
+            else:
+                if items:
+                    paras.append(("list", items))
+                    items = []
+                if paras and paras[-1][0] == "text":
+                    paras[-1] = ("text", paras[-1][1] + " " + line.strip())
+                else:
+                    paras.append(("text", line.strip()))
+        if items:
+            paras.append(("list", items))
+        for kind, body in paras:
+            if kind == "text" and body:
+                self.para(body)
+            elif kind == "list":
+                self.pairs([tuple(i) for i in body])
+
+    def section(self, text, sub=""):
+        if self.c is None:
+            print(f"\n{text}" + (f"\n{self._wrap(sub, 2)}" if sub else ""))
+        else:
+            self.c.print(f"\n[bold cyan]{text}[/]")
+            if sub:
+                self.c.print(Padding(Text(sub, style="dim"), (0, 0, 0, 2)))
+
+    def para(self, text):
+        if self.c is None:
+            print(self._wrap(text))
+        else:
+            self.c.print(Text(text))
+
+    def blank(self):
+        print() if self.c is None else self.c.print()
+
+    def pairs(self, items, sub="", indent=2, key_style="bold", key_w=None):
+        """Name and text, the text wrapping under itself; `sub` a dim line under the last text."""
+        if not items:
+            return
+        key_w = key_w or max(len(k) for k, _ in items) + 2
+        if self.c is None:
+            for i, (k, v) in enumerate(items):
+                print(self._wrap(v, indent, first=f"{k:<{key_w}}") if v else " " * indent + k)
+                if sub and i == len(items) - 1:
+                    print(self._wrap(sub, indent + key_w))
+            return
+        g = Table.grid()
+        g.add_column(no_wrap=True, width=key_w, style=key_style)
+        g.add_column(overflow="fold")
+        for i, (k, v) in enumerate(items):
+            g.add_row(k, v if isinstance(v, Text) else Text(v))
+            if sub and i == len(items) - 1:
+                g.add_row("", Text(sub, style="dim"))
+        self.c.print(Padding(g, (0, 0, 0, indent)))
+
+    def command(self, cmd, why):
+        """A command to type, and under it what it does."""
+        if self.c is None:
+            print(f"  {cmd}")
+            print(self._wrap(why, 6))
+        else:
+            self.c.print(Padding(Text(cmd, style="bold"), (0, 0, 0, 2)))
+            self.c.print(Padding(Text(why, style="dim"), (0, 0, 0, 6)))
+
+    def steps(self, items):
+        """Numbered steps; a step that starts with a command ("make watch  what it does") shows it in bold."""
+        def text(t):
+            if self.c is None or "  " not in t:
+                return t
+            cmd, rest = t.split("  ", 1)
+            return Text.assemble((cmd, "bold"), "  " + rest)
+        self.pairs([(f"{i}.", text(t)) for i, t in enumerate(items, 1)], key_style="bold cyan", key_w=4)
+
+    def bullets(self, items):
+        self.pairs([("·" if self.c is not None and unicode_ok(self.c.file) else "-", t) for t in items],
+                   key_style="dim", key_w=2)
+
+
+def _plugin_block(w, card, name_w):
+    """A plugin: its name and what it is, then under it how to choose it, what it needs, the settings it reads."""
+    w.pairs([(card.key, card.about or "(no description)")], key_w=name_w)
+    facts = []
+    if card.usage:
+        facts.append(("Use", card.usage))
+    if card.needs:
+        facts.append(("Needs", "; ".join(card.needs)))
+    if card.settings:
+        facts.append(("Settings", " ".join(card.settings)))
+    if facts:
+        w.pairs(facts, indent=2 + name_w, key_style="dim", key_w=10)
+
+
+def topic(word="", console=None):
+    """make help TOPIC=<word>: one topic, one setting, or one plugin; the list of topics when the word is unknown."""
+    import bench_config
+    import help_topics
+    import plugins
+    w = Writer(console)
+    what, key = help_topics.find(word) if word else ("unknown", [])
+    if what == "setting":
+        spec = bench_config.SCHEMA[key]
+        w.title(key, bench_config.SHORT.get(key, ""))
+        w.blank()
+        w.pairs([("Default", spec["default"] or "(empty)")] + ([("Unit", spec["unit"])] if spec.get("unit") else []))
+        w.blank()
+        w.help_text(spec["help"])
+        if spec.get("options"):
+            w.section("Values")
+            w.pairs([(o, " ".join(m.replace("#", "").split())) for o, m in spec["options"].items()])
+        w.section("Give it")
+        w.command(f"{key}=<value>", "a line in a config file (campaigns/), for every run of it")
+        w.command(f"make run CONFIG=<file> SET=\"{key}=<value>\"", "for this run only, winning over the file")
+        home = help_topics.topic_of_setting(key)
+        if home:
+            w.para(f"More: make help TOPIC={home}")
+        return 0
+    if what == "plugin":
+        kind, name = key
+        card = next(c for c in plugins.catalog(kind) if c.key == name)
+        title, about, setting = plugins.KINDS[kind]
+        w.title(f"{name}", f"a {setting} plugin: {about}")
+        w.blank()
+        _plugin_block(w, card, len(card.key) + 2)
+        if card.details:
+            w.section("Details")
+            for para in card.details.split("\n\n"):
+                w.para(" ".join(para.split()))
+        home = help_topics.topic_of_kind(kind)
+        w.blank()
+        more = f" · More: make help TOPIC={home}" if home else ""
+        w.para(f"File: tools/plugins/{kind}/{name.replace('-', '_')}.py{more}")
+        return 0
+    if what == "unknown":
+        if word:
+            w.para(f"No help topic '{word}'." + (f" Did you mean: {', '.join(key)}?" if key else ""))
+            w.blank()
+        w.title("Help topics", "make help TOPIC=<topic>")
+        w.blank()
+        w.pairs([(name, t["title"]) for name, t in help_topics.TOPICS.items()])
+        w.blank()
+        w.para("Also one setting (make help TOPIC=METERS) or one plugin (make help TOPIC=oha). "
+               "Every command: make help-all.")
+        return 0
+    t = help_topics.TOPICS[key]
+    w.title(t["title"], f"make help TOPIC={key}")
+    w.blank()
+    w.para(t["intro"])
+    if t.get("steps"):
+        w.section("How")
+        w.steps(t["steps"])
+    if t.get("kind"):
+        title, about, setting = plugins.KINDS[t["kind"]]
+        w.section(f"{title} ({setting})", f"each is one file in tools/plugins/{t['kind']}/; a new file adds one")
+        cards = [c for c in plugins.catalog(t["kind"]) if c.selectable]
+        name_w = max(len(c.key) for c in cards) + 2
+        for card in cards:
+            _plugin_block(w, card, name_w)
+    if t.get("machine_profiles"):
+        w.section("Machine profiles (MACHINE=)")
+        w.pairs(bench_config.machine_profile_rows())
+    if t.get("pieces"):
+        w.section("Pieces (USE=)")
+        w.pairs([(name, about) for _, name, about, _ in bench_config.profiles_rows()])
+    if t.get("settings"):
+        w.section("Settings", "make help TOPIC=<SETTING> explains one; make show lists the values a run would use")
+        w.pairs([(k, f"{bench_config.SHORT.get(k, '')}  (default: {bench_config.SCHEMA[k]['default'] or 'empty'})")
+                 for k in t["settings"]])
+    if t.get("examples"):
+        w.section("Examples")
+        for cmd, why in t["examples"]:
+            w.command(cmd, why)
+    if t.get("notes"):
+        w.section("Good to know")
+        w.bullets(t["notes"])
+    if t.get("see"):
+        w.blank()
+        w.para("See also: " + ", ".join(f"make help TOPIC={x}" for x in t["see"]))
     return 0
 
 
@@ -1104,6 +1284,8 @@ def main():
     sh.add_argument("--set", dest="settings", action="append", default=[])
     sh.add_argument("--all", action="store_true")
     sub.add_parser("help-all")
+    tp = sub.add_parser("topic")
+    tp.add_argument("word", nargs="?", default="")
     sy = sub.add_parser("say")
     sy.add_argument("kind", choices=sorted(KINDS))
     sy.add_argument("text", nargs="+")
@@ -1126,6 +1308,8 @@ def main():
             return show(args.config, " ".join(args.settings), args.all, console)
         elif args.cmd == "help-all":
             return help_all(console=console)
+        elif args.cmd == "topic":
+            return topic(args.word, console)
         elif args.cmd == "say":
             say(console, args.kind, " ".join(args.text))
     except BrokenPipeError:                                 # the terminal went away: nothing to show it on

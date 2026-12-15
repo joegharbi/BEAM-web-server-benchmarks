@@ -8,6 +8,11 @@ from plugins.deploy import Deploy
 
 
 class Plugin(Deploy):
+    # What `make help` says about it (read from this file, never imported for that)
+    about = "The image's own program without Docker, in a systemd user scope; measured as <server>-native"
+    needs = ("systemd user scopes", "the same operating system as the image (checked before the runs)")
+    settings = ("DEPLOY", "NATIVE_COPIES")
+    usage = "DEPLOY=native  (or: container native)"
     label = "native start (no Docker)"
 
     def __init__(self, *args):

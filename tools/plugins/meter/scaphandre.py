@@ -12,6 +12,15 @@ logger = logging.getLogger()
 
 
 class Plugin(Meter):
+    # What `make help` says about it (read from this file, never imported for that)
+    about = ("Per-process power from the CPU's energy counters (RAPL): the server's share (Container Energy) and "
+             "the whole machine (Host Energy)")
+    needs = ("scaphandre on PATH",
+             "readable RAPL energy counters (Intel or AMD; most clouds hide them)",
+             "root, through sudo")
+    settings = ("SCAPH_STEP_MS",)
+    usage = "METERS=scaphandre ..."
+    primary = True
     tool = "scaphandre"
 
     def __init__(self, output_json):

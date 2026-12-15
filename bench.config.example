@@ -3,8 +3,8 @@
 # docs/CONFIG.md. The machine settings (CPU, turbo, screen, radios, readiness check) come from
 # the MACHINE profile; any of them written here overrides the profile for this measurement.
 
-# ===== Profiles =====
-# ready-made pieces of settings, stacked in order (configs/profiles/, make profiles); this file wins
+# ===== Machine profile and pieces =====
+# ready-made pieces of settings, stacked in order (configs/pieces/, make profiles); this file wins
 USE=
 # machine profile: minimal | tolerable | remote | cloud | untouched (configs/machine/), a .config file, or none
 MACHINE=minimal
@@ -52,7 +52,7 @@ SHUFFLE_SEED=
 HTTP_MAX_WORKERS=100
 # reuse = one kept-alive connection per worker, per-request = a new one each time
 HTTP_CONNECTION=reuse
-# what sends the HTTP load: python | oha | k6 | k6-paced | vegeta | wrk2
+# what sends the HTTP load: k6 | k6-paced | oha | python | vegeta | wrk2
 LOAD_TOOL=python
 # a load tool's levels (requests per second)
 HTTP_RATES=1000 5000 10000

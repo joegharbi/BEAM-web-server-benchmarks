@@ -45,6 +45,13 @@ def energy(samples, t0, t1):
 
 
 class Plugin:
+    # What `make help` says about it (read from this file, never imported for that)
+    about = ("The TC66 USB-C meter between charger and laptop: the power going into the machine, measured outside "
+             "it; adds its own columns; no readings from it stop the measurement")
+    needs = ("a TC66 meter on TC66_PORT, the charger plugged in through it",
+             "battery charging off while measuring (done for you)")
+    settings = ("TC66_PORT",)
+    usage = "METERS=scaphandre tc66"
     name = "tc66"
 
     def __init__(self, log_file, port="/dev/ttyACM0", python=sys.executable):

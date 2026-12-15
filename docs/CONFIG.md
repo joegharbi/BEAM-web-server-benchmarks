@@ -22,29 +22,23 @@ Settings given on the command line win over the file, for that run only, and are
 | `cloud` | A rented machine: CPU settings where the provider allows them; shared hardware, so it measures after 10 minutes without calm and records why. Needs visible RAPL energy counters (bare-metal instances); the measurement stops at the start without them |
 | `untouched` | A machine you must not change (shared with others, or no rights): nothing is changed; if it never becomes calm, it measures anyway and records why |
 
-Ready-made pieces of the other settings (USE, configs/profiles/) stack on top of each other; the file wins over every piece and SET over all. No config file is needed: `make run USE="oha-rates all-meters smoke" SET="SERVERS=st-erlang-pure-29-1-1"`. `make show` with the same USE and SET prints the settings without measuring, ready to save as a campaign file; `make profiles` lists the pieces:
+Ready-made pieces of the other settings (USE, configs/pieces/<kind>/) stack on top of each other; the file wins over every piece and SET over all. No config file is needed: `make run USE="load/fixed-rates size/smoke" SET="SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys"`. `make show` with the same USE and SET prints the settings without measuring, ready to save as a campaign file; `make profiles` lists the pieces:
 
 | Piece | For | Settings |
 |---|---|---|
-| `all-meters` | Every meter: Scaphandre, psys and the TC66 USB-C meter (plug the TC66 in first; TC66_PORT if not /dev/ttyACM0). | `METERS=scaphandre psys tc66` |
-| `check` | A check: three repeats, enough to see the spread between runs. | `REPEATS=3` |
-| `oha-rates` | Load from oha at fixed rates (1000, 5000, 10000 requests per second, 60 s each), latency corrected. | `LOAD_TOOL=oha`, `HTTP_RATES=1000 5000 10000`, `HTTP_SECONDS=60`, `HTTP_CONNECTIONS=100` |
-| `one-machine` | Server and load tool on this laptop. | `CLIENT=local` |
-| `paper` | Paper size: five repeats, as in the MIPRO busy-wait campaign. | `REPEATS=5` |
-| `python-classic` | Load from the framework's own Python client, as in the published papers (HTTP_REQUESTS per level). | `LOAD_TOOL=python`, `HTTP_MAX_WORKERS=100`, `HTTP_CONNECTION=reuse` |
-| `scaphandre-only` | Scaphandre only, as the code before step 6b (the reference numbers). | `METERS=scaphandre` |
-| `smoke` | A quick try that everything runs: one repeat, small levels, short runs (minutes, not hours). | `REPEATS=1`, `HTTP_REQUESTS=1000`, `HTTP_RATES=1000`, `HTTP_SECONDS=10` |
-| `two-machines` | Load tool on a second machine over SSH; give it with SET="CLIENT=ssh:you@address" (needs a load tool, e.g. oha-rates). | `CLIENT=ssh:user@address`, `SERVER_HOST=auto`, `LINK=auto` |
+| `load/fixed-rates` | Fixed request rates from oha (1000, 5000 and 10000 per second, 60 s each, 100 connections), latency corrected. Another tool: SET="LOAD_TOOL=k6". | `LOAD_TOOL=oha`, `HTTP_RATES=1000 5000 10000`, `HTTP_SECONDS=60`, `HTTP_CONNECTIONS=100` |
+| `load/fixed-requests` | A fixed number of requests per level (HTTP_REQUESTS), sent as fast as the framework's own client can, as in the published papers. | `LOAD_TOOL=python`, `HTTP_MAX_WORKERS=100`, `HTTP_CONNECTION=reuse` |
+| `size/smoke` | A quick try that everything runs: one repeat, small levels, short runs (minutes, not hours). | `REPEATS=1`, `HTTP_REQUESTS=1000`, `HTTP_RATES=1000`, `HTTP_SECONDS=10` |
 
-## Profiles
+## Machine profile and pieces
 
 ### `USE`
 
 Default: `(empty)`
 
-Ready-made pieces of settings (configs/profiles/, `make profiles` lists them), stacked in this order: a later piece wins over an earlier one, this file wins over every piece, and SET=... wins over all. A piece holds no machine settings (those are MACHINE profiles) and uses no other pieces. A name ending in .config is a piece file of your own. The saved bench.config of a measurement has every value the pieces gave, so it can be repeated even when a piece changes later.
+Ready-made pieces of settings (configs/pieces/<kind>/, `make profiles` lists them), stacked in this order: a later piece wins over an earlier one, this file wins over every piece, and SET=... wins over all. A piece is named kind/name (size/smoke); the bare name (smoke) works when only one kind has it. A piece holds no machine settings (those are MACHINE profiles) and uses no other pieces. A name ending in .config is a piece file of your own. The saved bench.config of a measurement has every value the pieces gave, so it can be repeated even when a piece changes later.
 
-Unit: profile names, separated by spaces, or empty
+Unit: piece names (kind/name), separated by spaces, or empty
 
 ### `MACHINE`
 
@@ -527,16 +521,16 @@ How the HTTP client uses TCP connections.
 
 Default: `python`
 
-What sends the HTTP load of static and dynamic (docs/DESIGN_PLUGINS.md 4.1). python sends HTTP_REQUESTS requests per level as fast as it can; a load tool sends HTTP_RATES requests per second for HTTP_SECONDS over HTTP_CONNECTIONS connections and adds latency and its own CPU time (Load Tool columns of the CSV). The tools are the pinned ones of experiments/load-tools (install.sh). They run on this machine.
+What sends the HTTP load of static and dynamic (docs/DESIGN_PLUGINS.md 4.1). python sends HTTP_REQUESTS requests per level as fast as it can; a load tool sends HTTP_RATES requests per second for HTTP_SECONDS over HTTP_CONNECTIONS connections and adds latency and its own CPU time (Load Tool columns of the CSV). The tools are the pinned ones of experiments/load-tools (install.sh); they run where CLIENT says.
 
 | Option | Meaning |
 |---|---|
-| `python` | the framework's own client, as in the published results (at most about 800 req/s) |
-| `oha` | a fixed rate; latency counted from when a request should have gone (recommended) |
-| `k6` | a fixed rate; latency from when a request went |
-| `k6-paced` | k6 with one request per connection at a time |
-| `vegeta` | a fixed rate; latency from when a request went |
-| `wrk2` | a fixed rate; latency counted from when a request should have gone |
+| `k6` | A fixed rate; latency counted from when each request went |
+| `k6-paced` | k6 with one request at a time per connection |
+| `oha` | A fixed rate; latency counted from when each request should have gone (no coordinated omission); recommended |
+| `python` | The framework's own client: HTTP_REQUESTS requests per level, as fast as it can (at most about 800 per second); kept to repeat the published results |
+| `vegeta` | A fixed rate; latency counted from when each request went |
+| `wrk2` | A fixed rate, latency corrected; unmaintained, kept to repeat older runs |
 
 ### `HTTP_RATES`
 
@@ -566,9 +560,13 @@ Unit: connections
 
 Default: `scaphandre psys`
 
-The energy meters of every run (docs/DESIGN_PLUGINS.md 4.3). Scaphandre fills the Container and Host Energy columns as before. Each other meter adds its own columns at the end of the CSV:   psys   our own reader of the laptop's energy counter, every 0.5 s; the server's share by its CPU time          (Host Energy, psys / Container Energy, psys). Agrees with Scaphandre within about 2 %.   tc66   the TC66 USB-C meter between the charger and the laptop (TC66_PORT): the power going into          the laptop, from outside it (Host Energy, TC66). Started once for the whole measurement;          the measurement stops if it gives no readings. Battery charging is off meanwhile. A psys meter that fails to start leaves its columns empty; the run goes on.
+The energy meters of every run (docs/DESIGN_PLUGINS.md 4.3), one plugin each in tools/plugins/meter/. The first is the primary meter: it fills the Container and Host Energy columns. Each other meter adds its own columns at the end of the CSV, so the meters can be compared run by run. What a meter needs and what happens when it fails: make help TOPIC=<meter>.
 
-Unit: meter names, Scaphandre first
+| Option | Meaning |
+|---|---|
+| `psys` | Our own reader of the laptop's whole energy counter (RAPL psys) every 0.5 s; the server's share by its CPU time; adds its own columns; if it cannot start, they stay empty and the run goes on |
+| `scaphandre` | Per-process power from the CPU's energy counters (RAPL): the server's share (Container Energy) and the whole machine (Host Energy) |
+| `tc66` | The TC66 USB-C meter between charger and laptop: the power going into the machine, measured outside it; adds its own columns; no readings from it stop the measurement |
 
 ### `TC66_PORT`
 

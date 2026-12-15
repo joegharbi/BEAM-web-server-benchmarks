@@ -11,6 +11,11 @@ def _ms(value, unit):
 
 
 class Plugin(LoadGenerator):
+    # What `make help` says about it (read from this file, never imported for that)
+    about = "A fixed rate, latency corrected; unmaintained, kept to repeat older runs"
+    needs = ("wrk2 (experiments/load-tools/install.sh); OpenSSL on a client machine",)
+    settings = ("HTTP_RATES", "HTTP_SECONDS", "HTTP_CONNECTIONS")
+    usage = "LOAD_TOOL=wrk2"
     name = "wrk2"
     shapes = ("rate", "connections")
     latency_corrected = True

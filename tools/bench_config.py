@@ -31,6 +31,9 @@ import secrets
 import shlex
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import plugins  # noqa: E402  (tools/plugins: the names a config may choose)
+
 GOVERNORS = ("performance", "powersave", "schedutil", "ondemand", "conservative", "unchanged")
 
 
@@ -46,19 +49,47 @@ def _int(lo=None):
 
 
 def _meters(v):
+    """Meter names from tools/plugins/meter/, each once; the first is a primary one (it fills the Container and Host
+    Energy columns)."""
+    cards = {c.key: c for c in plugins.catalog("meter") if c.selectable}
     names = v.split()
-    if not names or names[0] != "scaphandre":
-        raise ValueError("must start with scaphandre (it fills the Container and Host Energy columns)")
-    unknown = [n for n in names if n not in ("scaphandre", "psys", "tc66")]
-    if unknown or len(set(names)) != len(names):
-        raise ValueError(f"known meters: scaphandre, psys, tc66 (each once); not {' '.join(unknown) or 'twice'}")
+    unknown = [n for n in names if n not in cards]
+    if not names or unknown or len(set(names)) != len(names):
+        near = [m for u in unknown for m in difflib.get_close_matches(u, list(cards), n=1)]
+        bad = (" ".join(unknown) or "twice") if names else "empty"
+        raise ValueError((f"has {bad}; did you mean {' '.join(near)}? " if near else f"has {bad}; ")
+                         + f"Known meters: {', '.join(cards)}, each once (make help TOPIC=meters)")
+    first = [k for k, c in cards.items() if c.primary]
+    if not cards[names[0]].primary:
+        raise ValueError(f"must start with {' or '.join(first)} (it fills the Container and Host Energy columns)")
     return v
+
+
+def _plugin(kind):
+    """One plugin name of this kind (tools/plugins/<kind>/), e.g. LOAD_TOOL: python, oha, k6, ..."""
+    def check(v):
+        names = plugins.selectable(kind)
+        if v not in names:
+            near = difflib.get_close_matches(v, names, n=1)
+            raise ValueError((f"is not known; did you mean {near[0]}? " if near else "")
+                             + f"Known: {', '.join(names)} (make help TOPIC={kind_topic(kind)})")
+        return v
+    return check
+
+
+def kind_topic(kind):
+    return {"loadgen": "load", "meter": "meters", "client": "ssh", "deploy": "deploy", "workload": "measure"}[kind]
+
+
+def plugin_options(kind):
+    """{name: what it is} of the selectable plugins of one kind, for docs/CONFIG.md and make help."""
+    return {c.key: c.about for c in plugins.catalog(kind) if c.selectable}
 
 
 def _use(v):
     for name in v.split():
-        if not (re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or name.endswith(".config")):
-            raise ValueError(f"'{name}' is not a profile name (letters, digits, -) or a .config file")
+        if not (re.fullmatch(r"([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*", name) or name.endswith(".config")):
+            raise ValueError(f"'{name}' is not a piece name (kind/name, e.g. size/smoke) or a .config file")
     return " ".join(v.split())
 
 
@@ -149,10 +180,10 @@ def _variants(v):
 
 
 def _deploy(v):
-    """'container', 'native' or both, each once."""
-    items = v.split()
-    if not items or len(set(items)) != len(items) or not set(items) <= {"container", "native"}:
-        raise ValueError("must be container, native, or both separated by a space")
+    """Deploy plugin names (tools/plugins/deploy/: container, native), one or more, each once."""
+    items, known = v.split(), plugins.selectable("deploy")
+    if not items or len(set(items)) != len(items) or not set(items) <= set(known):
+        raise ValueError(f"must be {', '.join(known)}, or several separated by spaces (make help TOPIC=deploy)")
     return " ".join(items)
 
 
@@ -260,9 +291,10 @@ def _optional_margin(v):
 # generated from this, so the documentation always matches the code.
 SCHEMA = {
     # --- Machine profile ---
-    "USE": dict(default="", check=_use, unit="profile names, separated by spaces, or empty",
-        help="Ready-made pieces of settings (configs/profiles/, `make profiles` lists them), stacked in this order:\n"
-             "a later piece wins over an earlier one, this file wins over every piece, and SET=... wins over all.\n"
+    "USE": dict(default="", check=_use, unit="piece names (kind/name), separated by spaces, or empty",
+        help="Ready-made pieces of settings (configs/pieces/<kind>/, `make profiles` lists them), stacked in this\n"
+             "order: a later piece wins over an earlier one, this file wins over every piece, and SET=... wins over all.\n"
+             "A piece is named kind/name (size/smoke); the bare name (smoke) works when only one kind has it.\n"
              "A piece holds no machine settings (those are MACHINE profiles) and uses no other pieces. A name ending\n"
              "in .config is a piece file of your own. The saved bench.config of a measurement has every value the\n"
              "pieces gave, so it can be repeated even when a piece changes later."),
@@ -562,17 +594,12 @@ SCHEMA = {
         options={"reuse": "one kept-alive connection per worker, like browsers (recommended)",
                  "per-request": "a new connection for every request, as in the published results;\n"
                                 "#                fails above ~28,000 requests when the client runs out of ports"}),
-    "LOAD_TOOL": dict(default="python", check=_choice("python", "oha", "k6", "k6-paced", "vegeta", "wrk2"),
+    "LOAD_TOOL": dict(default="python", check=_plugin("loadgen"),
         help="What sends the HTTP load of static and dynamic (docs/DESIGN_PLUGINS.md 4.1). python sends HTTP_REQUESTS\n"
              "requests per level as fast as it can; a load tool sends HTTP_RATES requests per second for HTTP_SECONDS\n"
              "over HTTP_CONNECTIONS connections and adds latency and its own CPU time (Load Tool columns of the CSV).\n"
-             "The tools are the pinned ones of experiments/load-tools (install.sh). They run on this machine.",
-        options={"python": "the framework's own client, as in the published results (at most about 800 req/s)",
-                 "oha": "a fixed rate; latency counted from when a request should have gone (recommended)",
-                 "k6": "a fixed rate; latency from when a request went",
-                 "k6-paced": "k6 with one request per connection at a time",
-                 "vegeta": "a fixed rate; latency from when a request went",
-                 "wrk2": "a fixed rate; latency counted from when a request should have gone"}),
+             "The tools are the pinned ones of experiments/load-tools (install.sh); they run where CLIENT says.",
+        options=plugin_options("loadgen")),
     "HTTP_RATES": dict(default="1000 5000 10000", check=_list(_int(1), "rate"),
         unit="requests per second, separated by spaces",
         help="Load levels of a load tool (LOAD_TOOL other than python), measured in this order."),
@@ -599,14 +626,11 @@ SCHEMA = {
                  "routed": "through a router or the internet (a cloud client)",
                  "container": "the pretend client machine on this laptop (client-box)"}),
     "METERS": dict(default="scaphandre psys", check=_meters, unit="meter names, Scaphandre first",
-        help="The energy meters of every run (docs/DESIGN_PLUGINS.md 4.3). Scaphandre fills the Container and Host\n"
-             "Energy columns as before. Each other meter adds its own columns at the end of the CSV:\n"
-             "  psys   our own reader of the laptop's energy counter, every 0.5 s; the server's share by its CPU time\n"
-             "         (Host Energy, psys / Container Energy, psys). Agrees with Scaphandre within about 2 %.\n"
-             "  tc66   the TC66 USB-C meter between the charger and the laptop (TC66_PORT): the power going into\n"
-             "         the laptop, from outside it (Host Energy, TC66). Started once for the whole measurement;\n"
-             "         the measurement stops if it gives no readings. Battery charging is off meanwhile.\n"
-             "A psys meter that fails to start leaves its columns empty; the run goes on."),
+        help="The energy meters of every run (docs/DESIGN_PLUGINS.md 4.3), one plugin each in tools/plugins/meter/.\n"
+             "The first is the primary meter: it fills the Container and Host Energy columns. Each other meter adds\n"
+             "its own columns at the end of the CSV, so the meters can be compared run by run. What a meter needs and\n"
+             "what happens when it fails: make help TOPIC=<meter>.",
+        options=plugin_options("meter")),
     "TC66_PORT": dict(default="/dev/ttyACM0", check=lambda v: v, unit="serial port",
         help="Where the TC66 meter is plugged in (METERS with tc66)."),
     "SCAPH_STEP_MS": dict(default="500", check=_int(10), unit="milliseconds, 10 or more",
@@ -630,7 +654,7 @@ SCHEMA = {
 MACHINE_KEYS = [k for k in SCHEMA if k.startswith(("ENV_", "READY_"))] + [
     "ON_BATTERY", "SETTLE_SECONDS", "RESTING_MEASURE_SECONDS", "INVALID_RUN_RETRIES"]
 PROFILES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "machine")
-USE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "profiles")
+USE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "pieces")
 
 
 class ConfigError(Exception):
@@ -641,12 +665,17 @@ def _read(text, allowed=None, where=""):
     """{key: (line, checked value)} of the keys set in `text`, and the errors."""
     seen = {}
     errors = []
+    origin = ""                 # after a "# From ..." line of with_settings/with_profiles: where the values came from
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
+        m = re.match(r"# From (the command line|piece (\S+)) ", line)
+        if m:
+            origin = "SET" if m.group(1) == "the command line" else f"piece {m.group(2)}"
         if not line or line.startswith("#"):
             continue
+        at = origin or f"line {n}"
         if "=" not in line:
-            errors.append(f"line {n}: expected KEY=VALUE, got '{raw}'")
+            errors.append(f"{at}: expected KEY=VALUE, got '{raw}'")
             continue
         key, value = (x.strip() for x in line.split("=", 1))
         value = re.sub(r"\s+#.*$", "", value).strip()
@@ -654,18 +683,18 @@ def _read(text, allowed=None, where=""):
             value = value[1:-1]
         if key not in SCHEMA:
             hint = difflib.get_close_matches(key, SCHEMA, n=1)
-            errors.append(f"{where}line {n}: unknown key '{key}'" + (f" (did you mean {hint[0]}?)" if hint else ""))
+            errors.append(f"{where}{at}: unknown key '{key}'" + (f" (did you mean {hint[0]}?)" if hint else ""))
             continue
         if allowed is not None and key not in allowed:
-            errors.append(f"{where}line {n}: {key} is not a machine setting; put it in the measurement file")
+            errors.append(f"{where}{at}: {key} is not a machine setting; put it in the measurement file")
             continue
         if key in seen:
-            errors.append(f"{where}line {n}: {key} is set twice (first on line {seen[key][0]})")
+            errors.append(f"{where}{at}: {key} is set twice (first on line {seen[key][0]})")
             continue
         try:
             seen[key] = (n, SCHEMA[key]["check"](value))
         except ValueError as e:
-            errors.append(f"{where}line {n}: {key}={value} {e}")
+            errors.append(f"{where}{at}: {key}={value} {e}")
     return seen, errors
 
 
@@ -680,7 +709,7 @@ def parse(text, machine_text=""):
     if not errors and int(cfg["READY_MAX_WAIT_SECONDS"]) < int(cfg["READY_MIN_WAIT_SECONDS"]):
         errors.append("READY_MAX_WAIT_SECONDS must be at least READY_MIN_WAIT_SECONDS")
     if not errors and cfg["CLIENT"] == "ssh:user@address":
-        errors.append("CLIENT is still the placeholder of the two-machines profile: give your client, e.g. "
+        errors.append("CLIENT is still the example address: give your client, e.g. "
                       "SET=\"CLIENT=ssh:you@192.168.1.20\"")
     if not errors and cfg["CLIENT"] != "local" and cfg["LOAD_TOOL"] == "python":
         errors.append(f"CLIENT={cfg['CLIENT']} needs a load tool (LOAD_TOOL=oha, k6, ...): the python client runs "
@@ -722,15 +751,30 @@ def with_settings(text, settings):
 
 
 def profile_names():
-    """The pieces in configs/profiles/ (USE)."""
-    return sorted(f[:-7] for f in os.listdir(USE_DIR) if f.endswith(".config")) if os.path.isdir(USE_DIR) else []
+    """The pieces in configs/pieces/<kind>/ (USE), as kind/name: ["load/fixed-rates", "size/smoke", ...]."""
+    if not os.path.isdir(USE_DIR):
+        return []
+    out = []
+    for kind in sorted(os.listdir(USE_DIR)):
+        folder = os.path.join(USE_DIR, kind)
+        if os.path.isdir(folder):
+            out += [f"{kind}/{f[:-7]}" for f in sorted(os.listdir(folder)) if f.endswith(".config")]
+    return out
+
+
+def profile_full_name(name):
+    """kind/name of a piece given as kind/name or, when only one kind has it, as its bare name; else unchanged."""
+    if "/" in name or name.endswith(".config"):
+        return name
+    found = [n for n in profile_names() if n.split("/", 1)[1] == name]
+    return found[0] if len(found) == 1 else name
 
 
 def profile_file(name, config_path=""):
     if name.endswith(".config"):
         here = os.path.join(os.path.dirname(os.path.abspath(config_path or ".")), name)
         return here if os.path.isfile(here) else name
-    return os.path.join(USE_DIR, f"{name}.config")
+    return os.path.join(USE_DIR, f"{profile_full_name(name)}.config")
 
 
 def read_profile(name, config_path=""):
@@ -741,12 +785,14 @@ def read_profile(name, config_path=""):
             text = fh.read()
     except OSError:
         names = profile_names()
-        raise ConfigError(f"USE: no profile '{name}' ({path})" + (f"; profiles: {', '.join(names)}" if names else ""))
+        near = difflib.get_close_matches(name, names + [n.split("/", 1)[1] for n in names], n=1)
+        raise ConfigError(f"USE: no piece '{name}'" + (f" (did you mean {near[0]}?)" if near else "")
+                          + (f"; pieces: {', '.join(names)} (make profiles)" if names else ""))
     seen, errors = _read(text, where=f"profile {name}: ")
     bad = [k for k in seen if k in MACHINE_KEYS or k == "USE"]
     if bad:
-        errors.append(f"profile {name}: {', '.join(bad)} cannot be in a profile (machine settings belong in a "
-                      "MACHINE profile, configs/machine/; a profile uses no other profiles)")
+        errors.append(f"piece {name}: {', '.join(bad)} cannot be in a piece (machine settings belong in a "
+                      "MACHINE profile, configs/machine/; a piece uses no other pieces)")
     if errors:
         raise ConfigError("\n".join(errors))
     return {k: v for k, (_, v) in seen.items()}
@@ -767,7 +813,7 @@ def with_profiles(text, config_path=""):
     for name in names:
         lines = [f"{k}={v}" for k, (v, who) in winner.items() if who == name and k not in seen]
         if lines:
-            out += [f"# From profile {name} (USE):"] + lines
+            out += [f"# From piece {name} (USE):"] + lines
     return text.rstrip("\n") + "\n" + "\n".join(out) + "\n" if out else text
 
 
@@ -783,34 +829,35 @@ def profiles_text():
     return "\n".join(out) + "\n"
 
 
-# What a piece is about, from the first of its keys found here (make profiles groups them)
-PIECE_KINDS = [("Load", ("LOAD_TOOL", "HTTP_RATES", "HTTP_SECONDS", "HTTP_CONNECTIONS", "HTTP_MAX_WORKERS",
-                         "HTTP_CONNECTION")),
-               ("Meters", ("METERS", "TC66_PORT", "SCAPH_STEP_MS")),
-               ("Machines", ("CLIENT", "SSH_KEY", "SERVER_HOST", "LINK")),
-               ("Size", ("REPEATS", "HTTP_REQUESTS", "IDLE_SECONDS", "WARMUP_SECONDS"))]
+def machine_profile_rows():
+    """[(name, what it is for)] of configs/machine/: the name and the first sentence of its description."""
+    out = []
+    for f in sorted(os.listdir(PROFILES_DIR)) if os.path.isdir(PROFILES_DIR) else []:
+        if not f.endswith(".config"):
+            continue
+        with open(os.path.join(PROFILES_DIR, f), encoding="utf-8") as fh:
+            lines = [ln.lstrip("#").strip() for ln in fh if ln.startswith("#")]
+        text = " ".join(ln for ln in lines if ln and not ln.startswith("Profile:"))
+        cut = re.search(r"\.(\s|$)", text)
+        out.append((f[:-7], text[: cut.start() + 1] if cut else text))
+    return out
 
 
-def piece_kind(settings):
-    if "REPEATS" in settings:                  # a piece that sets the repeats is about the size of the run
-        return "Size"
-    for kind, keys in PIECE_KINDS:
-        if any(k in settings for k in keys):
-            return kind
-    return "Other"
+# The kinds of pieces: the folders of configs/pieces/, in this order (any other folder comes after them)
+PIECE_KINDS = {"load": "Load", "size": "Size", "meters": "Meters", "machines": "Machines"}
 
 
 def profiles_rows():
-    """[(kind, name, what it is for, {key: value})] of every piece in configs/profiles/, grouped by kind."""
+    """[(kind, kind/name, what it is for, {key: value})] of every piece in configs/pieces/, grouped by kind."""
     out = []
     for name in profile_names():
         with open(profile_file(name), encoding="utf-8") as fh:
             text = fh.read()
         about = next((ln.lstrip("# ").strip() for ln in text.splitlines() if ln.startswith("#") and ln.strip("# ")), "")
-        settings = read_profile(name)
-        out.append((piece_kind(settings), name, about, settings))
-    order = [k for k, _ in PIECE_KINDS] + ["Other"]
-    return sorted(out, key=lambda r: (order.index(r[0]), r[1]))
+        kind = name.split("/", 1)[0]
+        out.append((PIECE_KINDS.get(kind, kind.capitalize()), name, about, read_profile(name)))
+    order = list(PIECE_KINDS.values())
+    return sorted(out, key=lambda r: (order.index(r[0]) if r[0] in order else len(order), r[0], r[1]))
 
 
 # Short names of the DOCS_LAYOUT sections, for make show
@@ -907,7 +954,7 @@ def load(path, settings=""):
 
 # One line per setting, for the example files (the full text is in docs/CONFIG.md)
 SHORT = {
-    "USE": "ready-made pieces of settings, stacked in order (configs/profiles/, make profiles); this file wins",
+    "USE": "ready-made pieces of settings, stacked in order (configs/pieces/, make profiles); this file wins",
     "MACHINE": "machine profile: minimal | tolerable | remote | cloud | untouched (configs/machine/), a .config file, or none",
     "MEASURE": "kinds: static dynamic websocket concurrency payload echo",
     "SERVERS": "server folder names, or TYPE:IMAGE; empty = every server found",
@@ -976,7 +1023,7 @@ SHORT = {
     "ECHO_SIZES_BYTES": "echo tests: message sizes (bytes)",
     "HTTP_MAX_WORKERS": "parallel HTTP requests (threads), or system",
     "HTTP_CONNECTION": "reuse = one kept-alive connection per worker, per-request = a new one each time",
-    "LOAD_TOOL": "what sends the HTTP load: python | oha | k6 | k6-paced | vegeta | wrk2",
+    "LOAD_TOOL": "what sends the HTTP load: " + " | ".join(plugins.selectable("loadgen")),
     "HTTP_RATES": "a load tool's levels (requests per second)",
     "HTTP_SECONDS": "a load tool's seconds per level",
     "HTTP_CONNECTIONS": "a load tool's connections",
@@ -984,7 +1031,9 @@ SHORT = {
     "SSH_KEY": "SSH key for CLIENT; empty = the usual one",
     "SERVER_HOST": "the server's address as the client reaches it; auto = found",
     "LINK": "network between the machines: auto | ethernet | thunderbolt | wifi | routed | container",
-    "METERS": "energy meters of every run, Scaphandre first: scaphandre [psys] [tc66]",
+    "METERS": "energy meters of every run, Scaphandre first: " + " ".join(
+        n if n == "scaphandre" else f"[{n}]"
+        for n in sorted(plugins.selectable("meter"), key=lambda n: n != "scaphandre")),
     "TC66_PORT": "serial port of the TC66 meter (METERS with tc66)",
     "SCAPH_STEP_MS": "Scaphandre sampling step (ms)",
     "IDLE_SECONDS": "measure each server idle this long before its load; 0 = off",
@@ -993,7 +1042,7 @@ SHORT = {
 
 # The example measurement file; machine settings live in the profiles (configs/machine/)
 EXAMPLE_LAYOUT = [
-    ("Profiles", ["USE", "MACHINE"]),
+    ("Machine profile and pieces", ["USE", "MACHINE"]),
     ("What to measure", ["MEASURE", "SERVERS", "VARIANTS", "VARIANT_ORDER", "DEPLOY", "BENCHMARKS_DIR"]),
     ("How much", ["REPEATS", "HTTP_REQUESTS", "IDLE_SECONDS", "WARMUP_SECONDS"]),
     ("Failures and raw data", ["FAILURES_STOP_AFTER", "RAW_DATA", "NATIVE_COPIES"]),
@@ -1064,9 +1113,10 @@ def docs():
            "(bare-metal instances); the measurement stops at the start without them |",
            "| `untouched` | A machine you must not change (shared with others, or no rights): nothing is changed; "
            "if it never becomes calm, it measures anyway and records why |", "",
-           "Ready-made pieces of the other settings (USE, configs/profiles/) stack on top of each other; the file wins "
-           "over every piece and SET over all. No config file is needed: `make run USE=\"oha-rates all-meters "
-           "smoke\" SET=\"SERVERS=st-erlang-pure-29-1-1\"`. `make show` with the same USE and SET prints the "
+           "Ready-made pieces of the other settings (USE, configs/pieces/<kind>/) stack on top of each other; the file "
+           "wins over every piece and SET over all. No config file is needed: `make run USE=\"load/fixed-rates "
+           "size/smoke\" SET=\"SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys\"`. "
+           "`make show` with the same USE and SET prints the "
            "settings without measuring, ready to save as a campaign file; `make profiles` lists the pieces:", "",
            "| Piece | For | Settings |", "|---|---|---|"]
     for name in profile_names():

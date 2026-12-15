@@ -6,6 +6,11 @@ from . import Client
 
 
 class Plugin(Client):
+    # What `make help` says about it (read from this file, never imported for that)
+    about = "The load tool on this machine, on its own CPUs (default)"
+    needs = ()
+    settings = ()
+    usage = "CLIENT=local"
     name = "local"
 
     def __init__(self, tool_cpus=None):

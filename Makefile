@@ -137,7 +137,7 @@ run: check-env ## Measure: CONFIG=<file> and/or USE="pieces", SET="KEY=VALUE ...
 	done; \
 	BENCHMARKS_DIR="$(BENCH_DIR)" bash scripts/make_with_sudo_keepalive.sh bash scripts/run_benchmarks.sh $(CONFIG_ARG) $(SET_ARG)
 
-profiles: ## The ready-made pieces of settings for USE="..." (configs/profiles/), by kind
+profiles: ## The machine profiles (MACHINE=) and the ready-made pieces of settings (USE=), with what each is for
 	@$(PY) tools/ui.py profiles
 
 show: ## What a run would use and where each setting comes from (CONFIG, USE, SET; ALL=1 every one; SAVE=file keeps it)
@@ -321,16 +321,19 @@ NC=\033[0m
 
 # Removed: concise-help
 
-help:  ## The main commands (make help-all lists every one)
+help:  ## The main commands; make help TOPIC=<topic> explains one topic, setting or plugin (TOPIC=ssh, METERS, oha)
+ifneq ($(strip $(TOPIC)),)
+	@$(PY) tools/ui.py topic "$(TOPIC)"
+else
 	@printf "${BOLD}WSEB${NC} · energy and performance of web servers\n"
 	@printf "\n${CYAN}Start here${NC}\n"
 	@printf "  %-36s %s\n" "make init" "set up once: Python, images, checks"
-	@printf "  %-36s %s\n" "make run USE=smoke SET=\"SERVERS=x\"" "a first short measurement (minutes)"
+	@printf "  %-36s %s\n" "make run USE=size/smoke SET=\"SERVERS=x\"" "a first short measurement (minutes)"
 	@printf "\n${CYAN}Measure${NC}\n"
 	@printf "  %-36s %s\n" "make run CONFIG=<file>" "measure a campaign (campaigns/)"
 	@printf "  %-36s %s\n" "make run ... USE=\"a b\" SET=\"K=V\"" "add ready-made pieces, change settings"
 	@printf "  %-36s %s\n" "make show CONFIG=<file> ..." "the settings it would use, and why"
-	@printf "  %-36s %s\n" "make profiles" "the ready-made pieces for USE"
+	@printf "  %-36s %s\n" "make profiles" "machine profiles and ready-made pieces"
 	@printf "  %-36s %s\n" "make resume [RESUME=results/<f>]" "continue a stopped measurement"
 	@printf "  %-36s %s\n" "make reproduce FROM=results/<f>" "measure an earlier one again"
 	@printf "\n${CYAN}While it runs${NC}\n"
@@ -345,7 +348,12 @@ help:  ## The main commands (make help-all lists every one)
 	@printf "  %-36s %s\n" "make build" "build every server image"
 	@printf "  %-36s %s\n" "make test" "build, then check every server answers"
 	@printf "  %-36s %s\n" "make tidy" "free disk space (asks first)"
-	@printf "\n${DIM}Settings: docs/CONFIG.md · Campaigns: campaigns/README.md · All: make help-all${NC}\n"
+	@printf "\n${CYAN}More help${NC}\n"
+	@printf "  %-36s %s\n" "make help TOPIC=<topic>" "start measure load meters ssh deploy"
+	@printf "  %-36s %s\n" "" "machine pieces running results"
+	@printf "  %-36s %s\n" "make help TOPIC=METERS" "one setting; TOPIC=oha: one plugin"
+	@printf "  %-36s %s\n" "make help-all" "every command"
+endif
 
 help-all:  ## Every command, with what it does (read from this Makefile)
 	@$(PY) tools/ui.py help-all
