@@ -4619,6 +4619,29 @@ class HelpTopics(unittest.TestCase):
                 elif cmd.startswith("python3 "):
                     self.assertTrue(os.path.exists(os.path.join(ROOT, cmd.split()[1])), cmd)
 
+    def test_help_all_lists_every_command_once_in_groups(self):
+        with open(os.path.join(ROOT, "Makefile")) as fh:
+            targets = re.findall(r"^([a-zA-Z0-9_%-]+):[^#\n]*## ", fh.read(), re.M)
+        out = subprocess.run([PY, "tools/ui.py", "help-all"], cwd=ROOT, capture_output=True, text=True,
+                             env={**os.environ, "NO_COLOR": "1", "COLUMNS": "200"}).stdout
+        listed = re.findall(r"^  make (\S+)", out, re.M)
+        self.assertEqual(sorted(listed), sorted(set(targets)))              # each once, none hidden
+        self.assertIn("Older commands", out)
+        self.assertNotIn("\nOther\n", out)                                 # every command has its group
+
+    def test_check_waits_for_a_running_measurement_and_compare_says_how(self):
+        fake = subprocess.Popen(["bash", "-c", 'exec -a "bash scripts/run_benchmarks.sh" sleep 30'])
+        try:
+            time.sleep(0.3)
+            r = subprocess.run(["make", "-s", "check"], cwd=ROOT, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("would disturb its numbers", r.stdout)
+        finally:
+            fake.kill()
+            fake.wait()
+        r = subprocess.run(["make", "-s", "compare"], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        self.assertIn("Usage: make compare A=results/<older> B=results/<newer>", r.stdout)
+
     def test_plain_text_and_make(self):
         self.assertIn("ssh-copy-id", self.page("ssh", plain=True))
         for args in (["help", "ssh"], ["help", "TOPIC=ssh"]):         # make help ssh, and the long form

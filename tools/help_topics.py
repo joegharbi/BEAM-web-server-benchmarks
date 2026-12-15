@@ -161,7 +161,7 @@ TOPICS = {
               "summary.csv with the median and spread of the repeats, metadata.json (the machine and software), "
               "bench.config (every setting used), failures.csv when something failed, and the raw meter logs.",
         steps=("make index  every results folder, with its state",
-               "python3 tools/compare_campaigns.py results/<older> results/<newer>  server by server",
+               "make compare A=results/<older> B=results/<newer>  server by server",
                "make reproduce FROM=results/<folder>  the same measurement again, in a new folder",
                "make graph  the graph window"),
         notes=("Raw logs and metadata.json describe your machine: look before you share a results folder.",),
@@ -185,11 +185,28 @@ COMMANDS = (
                        ("make status", "one look at the progress"),
                        ("Ctrl-C", "asks first; y stops and puts the machine settings back"))),
     ("Results", (("make index", "every measurement in results/"),
-                 ("python3 tools/compare_campaigns.py", "compare two results folders, server by server"),
+                 ("make compare A=<folder> B=<folder>", "two measurements side by side, server by server"),
                  ("make graph", "the graph window"))),
     ("Servers and upkeep", (("make build", "build every server image"),
                             ("make test", "build, then check every server answers"),
-                            ("make tidy", "free disk space (asks first)"))),
+                            ("make tidy", "free disk space (asks first)"),
+                            ("make check", "the framework's own tests (measures nothing)"))),
+)
+
+# make help-all: every command with a ## description in the Makefile, in these groups; a command in no group is
+# listed under "Other", so a new one is never hidden.
+ALL_GROUPS = (
+    ("Start and check", ("help", "help-all", "init", "doctor", "new", "setup", "install", "check-tools", "check-env")),
+    ("Measure", ("run", "show", "profiles", "resume", "reproduce")),
+    ("While it runs", ("watch", "status")),
+    ("Results", ("index", "compare", "graph")),
+    ("Servers", ("build", "test", "check-health", "clean-port")),
+    ("The framework itself", ("check",)),
+    ("Disk space and cleaning", ("tidy", "clean-results", "clean-build", "clean-env", "clean-all", "clean-repo",
+                                 "clean-benchmarks", "clean-nuclear")),
+    ("Older commands (still work; the ones above are the current way)",
+     ("run-single", "run-single-super-quick", "run-all", "build-test-run", "clean-build-run", "clean-all-build-run",
+      "gui")),
 )
 
 

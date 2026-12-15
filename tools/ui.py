@@ -882,7 +882,7 @@ def end(folder, state="finished", log="", console=None):
     if log:
         files.add_row("Log", log)
     if state == "finished":
-        files.add_row("Compare", f"python3 tools/compare_campaigns.py <older results folder> {folder}")
+        files.add_row("Compare", f"make compare A=<older results folder> B={folder}")
     console.print(files)
 
 
@@ -1347,23 +1347,30 @@ def topic(word="", console=None):
 
 
 def help_all(makefile="Makefile", console=None):
-    """Every make target with its ## description, read from the Makefile (so it is never out of date)."""
+    """Every make target with its ## description, read from the Makefile (so it is never out of date), in the
+    groups of help_topics.ALL_GROUPS; a target in no group comes under "Other"."""
     import re
+    import help_topics
     try:
         with open(makefile, encoding="utf-8") as fh:
-            items = re.findall(r"^([a-zA-Z0-9_%-]+):[^#\n]*## (.*)$", fh.read(), re.M)
+            items = dict(re.findall(r"^([a-zA-Z0-9_%-]+):[^#\n]*## (.*)$", fh.read(), re.M))
     except OSError:
         return 1
-    if console is None:
-        for name, text in items:
-            print(f"  make {name:<24} {text}")
-        return 0
-    t = Table(box=None, padding=(0, 2), show_header=False, pad_edge=False)
-    t.add_column(style="bold cyan", no_wrap=True)
-    t.add_column(overflow="fold")
-    for name, text in items:
-        t.add_row(f"make {name}", text)
-    console.print(t)
+    groups, seen = [], set()
+    for title, names in help_topics.ALL_GROUPS:
+        rows = [(n, items[n]) for n in names if n in items]
+        seen.update(n for n, _ in rows)
+        if rows:
+            groups.append((title, rows))
+    other = [(n, t) for n, t in items.items() if n not in seen]
+    if other:
+        groups.append(("Other", other))
+    w = Writer(console)
+    w.title("Every command", "make help-all · make help shows the main ones and how they fit together")
+    key_w = max(len(n) for n in items) + 7
+    for title, rows in groups:
+        w.section(title)
+        w.pairs([(f"make {n}", t) for n, t in rows], key_w=key_w)
     return 0
 
 
