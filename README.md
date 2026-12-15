@@ -36,14 +36,16 @@ Verify: `make check-tools`
 ## Quick Start
 
 ```bash
+make help map                                               # how it all fits together, with where to read more
 make init                                                   # once: Python environment, server images, checks
-make run USE=size/quick-try SET="SERVERS=st-erlang-pure-29-1-1"   # a first measurement of a few minutes
+make run USE=size/quick SET="SERVERS=st-erlang-pure-29-1-1"   # a first measurement of a few minutes
 make run CONFIG=campaigns/paper/static.config               # a whole campaign (campaigns/README.md)
+make new                                                    # a measurement file of your own, step by step
 make graph                                                  # the graph window
 ```
 
 `make help` lists the main commands. `make help <topic>` explains one subject with its steps, plugins,
-settings and examples: `start`, `measure`, `load`, `meters`, `ssh` (a second machine), `deploy`, `machine`,
+settings and examples: `map` (the whole picture: the steps of a measurement and where things live), `start`, `measure`, `load`, `meters`, `ssh` (a second machine), `deploy`, `machine`,
 `pieces`, `running`, `results`. It also explains one setting (`make help METERS`) or one plugin
 (`make help oha`). `make profiles` lists the machine profiles and the ready-made pieces of settings.
 
@@ -424,7 +426,7 @@ Steps:
 1. Create `benchmarks/<type>/<lang>/<framework>/<container>/` with a `Dockerfile`.
 2. Follow the contract above: bundle under `/app`, `/start.sh` with `$APP_DIR`, `PORT` (default 8001)
    and `EXPOSE 8001`, only the server running. Ensure ulimit 100000 (health check enforces this).
-3. Run `make build` → `make check-health` → `make run USE=size/quick-try SET="SERVERS=<your server>"`.
+3. Run `make build` → `make check-health` → `make run USE=size/quick SET="SERVERS=<your server>"`.
 
 ## Commands
 
@@ -433,7 +435,7 @@ Steps:
 | Build          | `make build`                    |
 | Health check   | `make check-health` (no build; use after `make build`) |
 | Container test | `make test` (build + health check; run before long `make run`) |
-| Benchmarks     | `make run CONFIG=<file>`, `make run USE=size/quick-try SET="SERVERS=<name>"` |
+| Benchmarks     | `make run CONFIG=<file>`, `make run USE=size/quick SET="SERVERS=<name>"` |
 | Graphs         | `make graph`                    |
 | Clean results  | `make clean-results`            |
 | List every measurement | `make index`: rebuilds `results/index.json` (every folder: config, status running / finished / unfinished / abandoned, dates, machine, counts) and lists them; runs keep it up to date themselves |

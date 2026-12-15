@@ -1011,7 +1011,7 @@ def _show_meanings(rows, console):
     w.blank()
 
 
-def show(config, settings="", every=False, console=None):
+def show(config, settings="", every=False, console=None, title=""):
     import bench_config
     try:
         rows = bench_config.explain(config, settings)
@@ -1031,7 +1031,7 @@ def show(config, settings="", every=False, console=None):
             print(f"  {k:<34} {v or '(empty)':<30} {where}")
     else:
         t = Table(box=None, padding=(0, 2), header_style="bold cyan", pad_edge=False,
-                  title=("Settings of a run without a campaign file" if os.path.normpath(config) == os.path.join("campaigns", "custom.config")
+                  title=title or ("Settings of a run without a campaign file" if os.path.normpath(config) == os.path.join("campaigns", "custom.config")
                          else f"Settings of {config}") + (f" with {without_use(settings) or settings}" if settings.strip() else ""),
                   title_justify="left", title_style="bold")
         t.add_column("Setting", no_wrap=True, style="bold")
@@ -1171,6 +1171,53 @@ def _plugin_block(w, card, name_w):
         w.pairs(facts, indent=2 + name_w, key_style="dim", key_w=10)
 
 
+ASCII_MAP = str.maketrans({"─": "-", "┐": "+", "├": "+", "┘": "+", "►": ">", "×": "x"})
+
+
+def _fill_plugins(text):
+    """{deploy}, {loadgen}, {meter}: the names of that kind's plugins, the primary meter first; {benchmarks}: the
+    server kinds (folders of benchmarks/); {kinds}: the plugin kinds."""
+    import plugins
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if "{benchmarks}" in text:
+        folder = os.path.join(root, "benchmarks")
+        kinds = sorted(d for d in os.listdir(folder) if os.path.isdir(os.path.join(folder, d))) \
+            if os.path.isdir(folder) else []
+        text = text.replace("{benchmarks}", ", ".join(kinds) or "(none yet)")
+    text = text.replace("{kinds}", ", ".join(plugins.KINDS))
+    if "{pieces}" in text:
+        import bench_config
+        text = text.replace("{pieces}", ", ".join(sorted({n.split("/", 1)[0] for n in bench_config.profile_names()})))
+    for kind in plugins.KINDS:
+        if "{" + kind + "}" in text:
+            cards = sorted((c for c in plugins.catalog(kind) if c.selectable), key=lambda c: not c.primary)
+            text = text.replace("{" + kind + "}", " | ".join(c.key for c in cards))
+    return text
+
+
+def _map_lines(w, rows):
+    """Text on the left, the help to read on the right; the text folds under itself when the terminal is narrow."""
+    ascii_only = not unicode_ok(w.c.file if w.c is not None else sys.stdout)
+    right = max(len(m) for _, m in rows)
+    left = max(20, min(max(len(t) for t, _ in rows) + 2, w.width - right - 4))
+    for text, more in rows:
+        if ascii_only:
+            text = text.translate(ASCII_MAP)
+        lines = [text]
+        while len(lines[-1]) > left:                      # fold at a space, under the line's own indent
+            cut = lines[-1].rfind(" ", 0, left)
+            cut = cut if cut > len(lines[-1]) - len(lines[-1].lstrip()) else left
+            pad = " " * (len(text) - len(text.lstrip()) + 2)
+            lines[-1:] = [lines[-1][:cut], pad + lines[-1][cut:].lstrip()]
+        for i, line in enumerate(lines):
+            tail = more if i == len(lines) - 1 else ""
+            if w.c is None:
+                print(f"  {line:<{left}}  {tail}".rstrip())
+            else:
+                w.c.print(Text.assemble("  ", (f"{line:<{left}}", ""), "  ", (tail, "dim cyan")), no_wrap=True,
+                          overflow="ignore", crop=False)
+
+
 def topic(word="", console=None):
     """make help <word>: one topic, one setting, or one plugin; the list of topics when the word is unknown."""
     import bench_config
@@ -1226,6 +1273,12 @@ def topic(word="", console=None):
     w.title(t["title"], f"make help {key}")
     w.blank()
     w.para(t["intro"])
+    if t.get("flow"):
+        w.section("A measurement, from start to end")
+        _map_lines(w, [("   " * d + _fill_plugins(text), more) for d, text, more in t["flow"]])
+    if t.get("folders"):
+        w.section("Where things live")
+        _map_lines(w, [(f"{path:<18}{_fill_plugins(what)}", more) for path, what, more in t["folders"]])
     if t.get("steps"):
         w.section("How")
         w.steps(t["steps"])

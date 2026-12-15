@@ -89,7 +89,7 @@ def plugin_options(kind):
 def _use(v):
     for name in v.split():
         if not (re.fullmatch(r"([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*", name) or name.endswith(".config")):
-            raise ValueError(f"'{name}' is not a piece name (kind/name, e.g. size/quick-try) or a .config file")
+            raise ValueError(f"'{name}' is not a piece name (kind/name, e.g. size/quick) or a .config file")
     return " ".join(v.split())
 
 
@@ -294,7 +294,7 @@ SCHEMA = {
     "USE": dict(default="", check=_use, unit="piece names (kind/name), separated by spaces, or empty",
         help="Ready-made pieces of settings (configs/pieces/<kind>/, `make profiles` lists them), stacked in this\n"
              "order: a later piece wins over an earlier one, this file wins over every piece, and SET=... wins over all.\n"
-             "A piece is named kind/name (size/quick-try); the bare name (quick-try) works when only one kind has it.\n"
+             "A piece is named kind/name (size/quick); the bare name (quick) works when only one kind has it.\n"
              "A piece holds no machine settings (those are MACHINE profiles) and uses no other pieces. A name ending\n"
              "in .config is a piece file of your own. The saved bench.config of a measurement has every value the\n"
              "pieces gave, so it can be repeated even when a piece changes later."),
@@ -751,7 +751,7 @@ def with_settings(text, settings):
 
 
 def profile_names():
-    """The pieces in configs/pieces/<kind>/ (USE), as kind/name: ["load/steady-rate", "size/quick-try", ...]."""
+    """The pieces in configs/pieces/<kind>/ (USE), as kind/name: ["load/rate", "size/quick", ...]."""
     if not os.path.isdir(USE_DIR):
         return []
     out = []
@@ -1126,8 +1126,8 @@ def docs():
            "| `untouched` | A machine you must not change (shared with others, or no rights): nothing is changed; "
            "if it never becomes calm, it measures anyway and records why |", "",
            "Ready-made pieces of the other settings (USE, configs/pieces/<kind>/) stack on top of each other; the file "
-           "wins over every piece and SET over all. No config file is needed: `make run USE=\"load/steady-rate "
-           "size/quick-try\" SET=\"SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys\"`. "
+           "wins over every piece and SET over all. No config file is needed: `make run USE=\"load/rate "
+           "size/quick\" SET=\"SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys\"`. "
            "`make show` with the same USE and SET prints the "
            "settings without measuring, ready to save as a campaign file; `make profiles` lists the pieces:", "",
            "| Piece | For | Settings |", "|---|---|---|"]

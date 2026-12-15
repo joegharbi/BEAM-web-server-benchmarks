@@ -9,14 +9,45 @@ import difflib
 
 # key: title, aliases, intro, plugin kind, settings, steps, examples, notes, see
 TOPICS = {
+    "map": dict(
+        title="How it all fits together",
+        aliases=("overview", "structure", "how", "framework", "flow", "folders"),
+        intro="What you give, what happens in a measurement, and what you get. On the right of each line: the "
+              "help that explains it.",
+        # (depth, text, help): depth 0 = what you give / get, 1 = the machine, 2 = every run; {kind} = its plugins
+        flow=((0, "campaign file (CONFIG) ─┐", "make help measure"),
+              (0, "pieces (USE)            ├─► the settings", "make help pieces"),
+              (0, "changes (SET)          ─┘", "make show"),
+              (0, "machine profile (MACHINE) ─► the machine made quiet", "make help machine"),
+              (1, "for every server × level × repeat:", "make help measure"),
+              (2, "start the server: {deploy}", "make help deploy"),
+              (2, "wait until the machine is calm", "make help running"),
+              (2, "send the load: {loadgen}", "make help load"),
+              (2, "  from this machine, or a second one over SSH", "make help ssh"),
+              (2, "measure the energy: {meter}", "make help meters"),
+              (2, "stop the server, write one CSV row", ""),
+              (0, "the machine put back ─► results/<time>/", "make help results")),
+        # (folder, what is in it, help)
+        folders=(("campaigns/", "measurement files: ready ones, and yours", "make new"),
+                 ("configs/machine/", "machine profiles: how quiet the machine is made", "make help machine"),
+                 ("configs/pieces/", "ready-made pieces of settings, by kind: {pieces}", "make help pieces"),
+                 ("benchmarks/", "the servers, by kind: {benchmarks}", "make help measure"),
+                 ("tools/plugins/", "the plugins, by kind: {kinds}", "make help <plugin>"),
+                 ("results/", "one folder per measurement", "make help results")),
+        notes=("A new server, piece, machine profile or plugin is one new file or folder; the help finds it by "
+               "itself.",
+               "make new builds a measurement file of your own, step by step."),
+        see=("start", "pieces")),
     "start": dict(
         title="First steps",
         aliases=("first", "begin", "quickstart", "new"),
         intro="Set up once, try a short measurement, read its results, then measure a whole campaign.",
-        steps=("make init  sets up the Python environment, builds the server images and checks the machine",
-               "make run USE=size/quick-try SET=\"SERVERS=st-erlang-pure-29-1-1\"  a first measurement of a few minutes",
+        steps=("make help map  how it all fits together: the steps of a measurement, and where things live",
+               "make init  sets up the Python environment, builds the server images and checks the machine",
+               "make run USE=size/quick SET=\"SERVERS=st-erlang-pure-29-1-1\"  a first measurement of a few minutes",
                "Read the table at the end; the files are in results/<time>/ (make help results)",
-               "make run CONFIG=campaigns/paper/static.config  a whole campaign (campaigns/README.md)"),
+               "make run CONFIG=campaigns/paper/static.config  a whole campaign (campaigns/README.md); "
+               "make new builds one of your own"),
         see=("measure", "pieces", "running")),
     "measure": dict(
         title="What to measure: workloads and servers",
@@ -27,7 +58,7 @@ TOPICS = {
               "ws- WebSocket, echo- TCP echo.",
         kind="workload",
         settings=("MEASURE", "SERVERS", "VARIANTS", "REPEATS", "HTTP_REQUESTS"),
-        examples=(("make run USE=size/quick-try SET=\"MEASURE=static SERVERS=st-erlang-pure-29-1-1\"",
+        examples=(("make run USE=size/quick SET=\"MEASURE=static SERVERS=st-erlang-pure-29-1-1\"",
                    "one static server, a quick try"),
                   ("make run CONFIG=<file> SET=\"REPEATS=5\"", "five repeats, as the papers")),
         see=("load", "deploy", "meters")),
@@ -40,7 +71,7 @@ TOPICS = {
               "binaries, installed once with experiments/load-tools/install.sh.",
         kind="loadgen",
         settings=("LOAD_TOOL", "HTTP_RATES", "HTTP_SECONDS", "HTTP_CONNECTIONS", "HTTP_REQUESTS", "HTTP_MAX_WORKERS"),
-        examples=(("make run CONFIG=<file> USE=load/steady-rate", "1000, 5000, 10000 requests per second from oha"),
+        examples=(("make run CONFIG=<file> USE=load/rate", "1000, 5000, 10000 requests per second from oha"),
                   ("make run CONFIG=<file> SET=\"LOAD_TOOL=k6 HTTP_RATES=2000 HTTP_SECONDS=30\"",
                    "another tool, rate and length")),
         see=("ssh", "meters")),
@@ -66,7 +97,7 @@ TOPICS = {
         steps=("On the client: an SSH server and Python 3 (Debian/Ubuntu: sudo apt install openssh-server python3)",
                "Here, once: ssh-keygen, then ssh-copy-id you@client  (a login with a key, no password)",
                "Check it: ssh -o BatchMode=yes you@client true  (no question asked = ready)",
-               "Measure with a load tool: make run CONFIG=<file> USE=load/steady-rate SET=\"CLIENT=ssh:you@client\"",
+               "Measure with a load tool: make run CONFIG=<file> USE=load/rate SET=\"CLIENT=ssh:you@client\"",
                "Before the first run the framework checks the network (link, delay, speed), copies its pinned tools to "
                "the client and checks the tool starts there; all of it goes into network.json of the results folder"),
         notes=("No second machine yet: experiments/load-tools/client-box/box.sh up starts a pretend one in a "
@@ -103,8 +134,9 @@ TOPICS = {
               "over all. Single settings need no piece: give them with SET.",
         settings=("USE",),
         steps=("make profiles  lists the machine profiles and the pieces",
-               "make show USE=\"load/steady-rate size/quick-try\"  every setting it gives, and where it comes from",
+               "make show USE=\"load/rate size/quick\"  every setting it gives, and where it comes from",
                "make show ... SAVE=campaigns/mine.config  keeps that as a campaign file of your own",
+               "make new  the same step by step: start from a ready file or pieces, change, check, save",
                "A piece of your own: a file configs/pieces/<kind>/<name>.config whose first line is a comment saying "
                "what it is for"),
         pieces=True,

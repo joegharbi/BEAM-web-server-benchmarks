@@ -1621,8 +1621,8 @@ class WhatToMeasure(unittest.TestCase):
         self.assertIn("= 2 static × 2 levels", out)
 
     def test_profiles_reach_the_plan(self):
-        # Step 6e: pieces stacked in the file; quick-try after steady-rate leaves one rate
-        rc, out = self.run_until_plan("USE=load/steady-rate size/quick-try\nMEASURE=static\nSERVERS=st-a st-b\n")
+        # Step 6e: pieces stacked in the file; quick after rate leaves one rate
+        rc, out = self.run_until_plan("USE=load/rate size/quick\nMEASURE=static\nSERVERS=st-a st-b\n")
         self.assertIn("= 2 static × 1 level", out)
 
     def test_unknown_name_stops_before_anything(self):
@@ -4585,6 +4585,29 @@ class HelpTopics(unittest.TestCase):
         self.assertIn("Did you mean: ssh", out)
         self.assertIn("Help topics", out)
 
+    def test_map_shows_the_whole_and_points_to_real_help(self):
+        import help_topics
+        import plugins
+        out = self.page("map", plain=True)
+        for kind in plugins.KINDS:                                   # every plugin kind and plugin, from the files
+            self.assertIn(kind, out)
+        for card in plugins.catalog("meter"):
+            self.assertIn(card.key, out)
+        for kind in os.listdir(os.path.join(ROOT, "benchmarks")):     # every server kind
+            if os.path.isdir(os.path.join(ROOT, "benchmarks", kind)):
+                self.assertIn(kind, out)
+        t = help_topics.TOPICS["map"]
+        for _, _, more in list(t["flow"]) + list(t["folders"]):         # every pointer leads somewhere
+            if more.startswith("make help ") and "<" not in more:
+                self.assertEqual(help_topics.find(more.split()[-1])[0], "topic", more)
+            elif more:
+                with open(os.path.join(ROOT, "Makefile")) as fh:
+                    self.assertRegex(fh.read(), rf"(?m)^{more.split()[1]}:", more)
+        for path, _, _ in t["folders"]:
+            self.assertTrue(os.path.isdir(os.path.join(ROOT, path)) or path == "results/", path)
+        overview = subprocess.run(["make", "-s", "help"], cwd=ROOT, capture_output=True, text=True).stdout
+        self.assertIn("make help map", overview)
+
     def test_plain_text_and_make(self):
         self.assertIn("ssh-copy-id", self.page("ssh", plain=True))
         for args in (["help", "ssh"], ["help", "TOPIC=ssh"]):         # make help ssh, and the long form
@@ -4606,6 +4629,67 @@ class HelpTopics(unittest.TestCase):
             self.assertIn(name, overview)
 
 
+class NewConfig(unittest.TestCase):
+    """make new: a measurement file of your own, step by step; checked at every change, saved only when asked."""
+
+    def setUp(self):
+        self.sub = f".test-new-{os.getpid()}"
+        self.folder = os.path.join(ROOT, "campaigns", self.sub)
+
+    def tearDown(self):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def drive(self, answers, *args):
+        r = subprocess.run([PY, "tools/new_config.py", *args], cwd=ROOT, input="\n".join(answers) + "\n",
+                           capture_output=True, text=True, timeout=60, env={**os.environ, "NO_COLOR": "1",
+                                                                            "COLUMNS": "100"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([f for f in os.listdir(os.path.join(ROOT, "campaigns")) if f.startswith(".make-new-")], [])
+        return r.stdout
+
+    def test_from_pieces_with_changes_checked(self):
+        out = self.drive(["2", "load/rate", "", "static", "st-erlang-pure-*", "", "REPEATS=3", "REPEATZ=2",
+                          "HTTP_RATES=abc", "? REPEATS", f"save {self.sub}/mine"])
+        self.assertIn("did you mean REPEATS?", out)                          # a wrong name
+        self.assertIn("HTTP_RATES=abc must be", out)                         # a wrong value, refused
+        self.assertNotIn("line ", out.split("HTTP_RATES=abc")[0][-20:])       # no line of a temporary file
+        self.assertIn("runs of every measurement", out)                      # ? REPEATS: the setting's help
+        self.assertIn(f"make run CONFIG=campaigns/{self.sub}/mine.config", out)
+        with open(os.path.join(self.folder, "mine.config")) as fh:
+            text = fh.read()
+        for line in ("USE=load/rate", "MEASURE=static", "SERVERS=st-erlang-pure-29-1-1", "REPEATS=3"):
+            self.assertIn(line + "\n", text)
+        self.assertNotIn("HTTP_RATES=abc", text)
+        import bench_config
+        cfg, _ = bench_config.load(os.path.join(self.folder, "mine.config"))
+        self.assertEqual((cfg["LOAD_TOOL"], cfg["REPEATS"]), ("oha", "3"))
+
+    def test_from_a_copy_and_leaving_saves_nothing(self):
+        out = self.drive(["", "", "", "q"], "--from", "campaigns/paper/static.config")
+        self.assertIn("Left; nothing saved", out)
+        self.assertFalse(os.path.exists(self.folder))
+        self.drive(["", "", "", "REPEATS=2", f"save {self.sub}/copy"], "--from", "campaigns/paper/static.config")
+        with open(os.path.join(self.folder, "copy.config")) as fh:
+            text = fh.read()
+        self.assertIn("from campaigns/paper/static.config", text.splitlines()[0])
+        self.assertIn("ENV_CPU_SPEED=1800", text)                            # the original's settings kept
+        self.assertEqual(text.count("REPEATS="), 1)                          # changed where it stood
+        self.assertIn("REPEATS=2\n", text)
+
+    def test_save_never_overwrites(self):
+        out = self.drive(["3", "", "", "", f"save {self.sub}/a", ])
+        self.assertTrue(os.path.exists(os.path.join(self.folder, "a.config")))
+        out = self.drive(["3", "", "", "", f"save {self.sub}/a", "save ../x", "q"])
+        self.assertIn("exists already", out)
+        self.assertIn("a name has letters", out)
+
+    def test_set_lines(self):
+        import new_config
+        text = "# note\nREPEATS=5\nMEASURE=static\n"
+        out = new_config.set_lines(text, [("REPEATS", "2"), ("SERVERS", "a b")])
+        self.assertEqual(out, "# note\nREPEATS=2\nMEASURE=static\n\n# Changed with make new:\nSERVERS=a b\n")
+
+
 class Profiles(unittest.TestCase):
     """Step 6e: USE="piece piece ..." stacks ready-made pieces of settings (configs/pieces/<kind>/)."""
 
@@ -4623,7 +4707,7 @@ class Profiles(unittest.TestCase):
 
     def test_every_piece_is_valid_and_named_by_kind(self):
         names = self.bc.profile_names()
-        for must in ("load/steady-rate", "load/as-fast-as-possible", "size/quick-try"):
+        for must in ("load/rate", "load/max", "size/quick"):
             self.assertIn(must, names)
         for name in names:
             self.assertRegex(name, r"^[a-z0-9-]+/[a-z0-9-]+$")
@@ -4633,10 +4717,10 @@ class Profiles(unittest.TestCase):
         self.assertTrue({"Load", "Size"} <= kinds, kinds)
 
     def test_bare_name_when_unique(self):
-        self.assertEqual(self.resolved("USE=quick-try\n"), self.resolved("USE=size/quick-try\n"))
+        self.assertEqual(self.resolved("USE=quick\n"), self.resolved("USE=size/quick\n"))
 
     def test_show_says_what_each_piece_does(self):
-        shown = subprocess.run(["make", "-s", "show", "USE=load/steady-rate size/quick-try"], cwd=ROOT,
+        shown = subprocess.run(["make", "-s", "show", "USE=load/rate size/quick"], cwd=ROOT,
                                capture_output=True, text=True, timeout=60, env={**os.environ, "NO_COLOR": "1"})
         self.assertEqual(shown.returncode, 0, shown.stderr)
         self.assertIn("A steady load", shown.stdout)
@@ -4649,32 +4733,32 @@ class Profiles(unittest.TestCase):
         own = "\n".join(ln for ln in ref.splitlines() if ln.split("=", 1)[0] in
                         ("MACHINE", "ENV_CPU_SPEED", "MEASURE", "SERVERS", "VARIANTS", "DEPLOY", "IDLE_SECONDS",
                          "HTTP_REQUESTS", "METERS", "REPEATS"))
-        self.assertEqual(self.resolved(ref), self.resolved("USE=load/as-fast-as-possible\n" + own + "\n"))
+        self.assertEqual(self.resolved(ref), self.resolved("USE=load/max\n" + own + "\n"))
 
     def test_order_later_piece_then_file_then_command_line(self):
-        cfg = self.resolved("USE=load/steady-rate size/quick-try\n")
+        cfg = self.resolved("USE=load/rate size/quick\n")
         self.assertEqual((cfg["LOAD_TOOL"], cfg["HTTP_RATES"], cfg["HTTP_SECONDS"]), ("oha", "1000", "10"))
-        cfg = self.resolved("USE=size/quick-try load/steady-rate\n")
+        cfg = self.resolved("USE=size/quick load/rate\n")
         self.assertEqual((cfg["HTTP_RATES"], cfg["HTTP_SECONDS"]), ("1000 5000 10000", "60"))
-        self.assertEqual(self.resolved("USE=size/quick-try\nREPEATS=4\n")["REPEATS"], "4")        # the file wins
-        merged = self.bc.with_settings("USE=size/quick-try\nREPEATS=4\n", "REPEATS=2 USE=load/steady-rate")
+        self.assertEqual(self.resolved("USE=size/quick\nREPEATS=4\n")["REPEATS"], "4")        # the file wins
+        merged = self.bc.with_settings("USE=size/quick\nREPEATS=4\n", "REPEATS=2 USE=load/rate")
         self.assertEqual(self.resolved(merged)["REPEATS"], "2")                               # SET wins over all
 
     def test_saved_file_has_every_value_and_says_where(self):
-        text = self.bc.with_profiles("USE=load/steady-rate\nREPEATS=2\n")
-        self.assertIn("# From piece load/steady-rate (USE):\nLOAD_TOOL=oha", text)
+        text = self.bc.with_profiles("USE=load/rate\nREPEATS=2\n")
+        self.assertIn("# From piece load/rate (USE):\nLOAD_TOOL=oha", text)
         self.assertEqual(self.bc.with_profiles(text), text)                                  # resuming: the same
 
     def test_mistakes(self):
-        for text, words in (("USE=nope\n", "no piece 'nope'"), ("USE=size/quick-tr\n", "did you mean size/quick-try"),
-                            ("USE=load/steady-rate\nCLIENT=ssh:user@address\n", "example address"),
+        for text, words in (("USE=nope\n", "no piece 'nope'"), ("USE=size/quick-tr\n", "did you mean size/quick"),
+                            ("USE=load/rate\nCLIENT=ssh:user@address\n", "example address"),
                             ("USE=Bad_Name\n", "not a piece name")):
             with self.assertRaises(self.bc.ConfigError) as e:
                 self.resolved(text)
             self.assertIn(words, str(e.exception))
         own = os.path.join(self.d, "mine.config")
         with open(own, "w") as fh:
-            fh.write("ENV_WIFI=off\nUSE=quick-try\n")
+            fh.write("ENV_WIFI=off\nUSE=quick\n")
         with self.assertRaises(self.bc.ConfigError) as e:
             self.resolved("USE=mine.config\n")
         self.assertIn("ENV_WIFI, USE cannot be in a piece", str(e.exception))
@@ -4683,7 +4767,7 @@ class Profiles(unittest.TestCase):
         self.assertEqual(self.resolved("USE=mine.config\n")["REPEATS"], "7")                 # a piece of your own
 
     def test_second_machine_with_a_real_client(self):
-        cfg = self.resolved("USE=load/steady-rate\nCLIENT=ssh:bench@10.0.0.2\n")
+        cfg = self.resolved("USE=load/rate\nCLIENT=ssh:bench@10.0.0.2\n")
         self.assertEqual((cfg["CLIENT"], cfg["LOAD_TOOL"]), ("ssh:bench@10.0.0.2", "oha"))
 
     def test_old_campaign_files_unchanged(self):
@@ -4695,18 +4779,18 @@ class Profiles(unittest.TestCase):
                 self.bc.load(path)
 
     def test_make_passes_use_and_set(self):
-        out = subprocess.run(["make", "-n", "run", "USE=load/steady-rate size/quick-try", "SET=REPEATS=2"], cwd=ROOT,
+        out = subprocess.run(["make", "-n", "run", "USE=load/rate size/quick", "SET=REPEATS=2"], cwd=ROOT,
                              capture_output=True, text=True).stdout
-        self.assertIn("--set 'USE=load/steady-rate size/quick-try' --set 'REPEATS=2'", out)
-        shown = subprocess.run(["make", "-s", "show", "USE=load/steady-rate"], cwd=ROOT, capture_output=True,
+        self.assertIn("--set 'USE=load/rate size/quick' --set 'REPEATS=2'", out)
+        shown = subprocess.run(["make", "-s", "show", "USE=load/rate"], cwd=ROOT, capture_output=True,
                                text=True).stdout
-        self.assertRegex(shown, r"LOAD_TOOL\s+oha\s+piece load/steady-rate")        # the value and where it is from
+        self.assertRegex(shown, r"LOAD_TOOL\s+oha\s+piece load/rate")        # the value and where it is from
         d = tempfile.mkdtemp()
         saved = os.path.join(d, "mine.config")
-        subprocess.run(["make", "-s", "show", "USE=load/steady-rate", f"SAVE={saved}"], cwd=ROOT, capture_output=True)
+        subprocess.run(["make", "-s", "show", "USE=load/rate", f"SAVE={saved}"], cwd=ROOT, capture_output=True)
         with open(saved) as fh:
             self.assertIn("LOAD_TOOL=oha", fh.read())                                  # SAVE keeps it as a campaign
-        again = subprocess.run(["make", "-s", "show", "USE=load/steady-rate", f"SAVE={saved}"], cwd=ROOT,
+        again = subprocess.run(["make", "-s", "show", "USE=load/rate", f"SAVE={saved}"], cwd=ROOT,
                                capture_output=True, text=True)
         self.assertNotEqual(again.returncode, 0)                                          # never overwritten
         shutil.rmtree(d)

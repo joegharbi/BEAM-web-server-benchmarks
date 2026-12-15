@@ -3,8 +3,12 @@
 Quick runs need no file: ready-made pieces of settings (`make profiles` lists them, configs/pieces/<kind>/) stack
 in order, and SET wins over them (`make help pieces`):
 
-    make show USE="load/steady-rate size/quick-try" SET="SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys tc66"
-    make run  USE="load/steady-rate size/quick-try" SET="SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys tc66"
+    make show USE="load/rate size/quick" SET="SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys tc66"
+    make run  USE="load/rate size/quick" SET="SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys tc66"
+
+`make new` builds a file of your own step by step: start from a ready file (`make new FROM=campaigns/paper/static.config`),
+from pieces or from the defaults, pick what and which servers, change any setting (checked at once, `? KEY` explains
+it), then `save NAME` writes `campaigns/NAME.config`. Nothing is measured until you run it.
 
 `make show` prints every setting with where it comes from (SET, the file, a piece, the machine, the default);
 `make show ... SAVE=campaigns/my.config` saves the merged settings as a file of your own to keep a campaign

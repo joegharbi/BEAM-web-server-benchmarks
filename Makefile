@@ -26,7 +26,7 @@ $(HELP_WORDS):
 	@:
 else
 
-.PHONY: profiles show watch help help-all install clean-build clean-repo clean-results clean-benchmarks clean-env clean-nuclear build run setup graph validate check-health build-test-run run-single run-single-super-quick clean-all clean-build-run clean-all-build-run test tidy index
+.PHONY: new profiles show watch help help-all install clean-build clean-repo clean-results clean-benchmarks clean-env clean-nuclear build run setup graph validate check-health build-test-run run-single run-single-super-quick clean-all clean-build-run clean-all-build-run test tidy index
 
 # --- Colors ---
 GREEN=\033[0;32m
@@ -151,6 +151,9 @@ run: check-env ## Measure: CONFIG=<file> and/or USE="pieces", SET="KEY=VALUE ...
 
 profiles: ## The machine profiles (MACHINE=) and the ready-made pieces of settings (USE=), with what each is for
 	@$(PY) tools/ui.py profiles
+
+new: ## Build a measurement file of your own, step by step (FROM=<file> starts from a copy of it)
+	@$(PY) tools/new_config.py $(if $(FROM),--from "$(FROM)",)
 
 show: ## What a run would use and where each setting comes from (CONFIG, USE, SET; ALL=1 every one; SAVE=file keeps it)
 	@if [ -n "$(SAVE)" ]; then \
@@ -339,32 +342,34 @@ ifneq ($(strip $(TOPIC)),)
 else
 	@printf "${BOLD}WSEB${NC} · energy and performance of web servers\n"
 	@printf "\n${CYAN}Start here${NC}\n"
-	@printf "  %-36s %s\n" "make init" "set up once: Python, images, checks"
-	@printf "  %-36s %s\n" "make run USE=size/quick-try SET=\"SERVERS=x\"" "a first short measurement (minutes)"
+	@printf "  %-38s %s\n" "make help map" "how it all fits together (read first)"
+	@printf "  %-38s %s\n" "make init" "set up once: Python, images, checks"
+	@printf "  %-38s %s\n" "make run USE=size/quick SET=SERVERS=x" "a first short measurement (minutes)"
 	@printf "\n${CYAN}Measure${NC}\n"
-	@printf "  %-36s %s\n" "make run CONFIG=<file>" "measure a campaign (campaigns/)"
-	@printf "  %-36s %s\n" "make run ... USE=\"a b\" SET=\"K=V\"" "add ready-made pieces, change settings"
-	@printf "  %-36s %s\n" "make show CONFIG=<file> ..." "the settings it would use, and why"
-	@printf "  %-36s %s\n" "make profiles" "machine profiles and ready-made pieces"
-	@printf "  %-36s %s\n" "make resume [RESUME=results/<f>]" "continue a stopped measurement"
-	@printf "  %-36s %s\n" "make reproduce FROM=results/<f>" "measure an earlier one again"
+	@printf "  %-38s %s\n" "make run CONFIG=<file>" "measure a campaign (campaigns/)"
+	@printf "  %-38s %s\n" "make run ... USE=\"a b\" SET=\"K=V\"" "add ready-made pieces, change settings"
+	@printf "  %-38s %s\n" "make new [FROM=<file>]" "build your own file, step by step"
+	@printf "  %-38s %s\n" "make show CONFIG=<file> ..." "the settings it would use, and why"
+	@printf "  %-38s %s\n" "make profiles" "machine profiles and ready-made pieces"
+	@printf "  %-38s %s\n" "make resume [RESUME=results/<f>]" "continue a stopped measurement"
+	@printf "  %-38s %s\n" "make reproduce FROM=results/<f>" "measure an earlier one again"
 	@printf "\n${CYAN}While it runs${NC}\n"
-	@printf "  %-36s %s\n" "make watch" "the live view (any terminal, SSH)"
-	@printf "  %-36s %s\n" "make status" "one look at the progress"
-	@printf "  %-36s %s\n" "Ctrl-C" "asks first; y stops, settings put back"
+	@printf "  %-38s %s\n" "make watch" "the live view (any terminal, SSH)"
+	@printf "  %-38s %s\n" "make status" "one look at the progress"
+	@printf "  %-38s %s\n" "Ctrl-C" "asks first; y stops, settings put back"
 	@printf "\n${CYAN}Results${NC}\n"
-	@printf "  %-36s %s\n" "make index" "every measurement in results/"
-	@printf "  %-36s %s\n" "python3 tools/compare_campaigns.py" "compare two results folders"
-	@printf "  %-36s %s\n" "make graph" "the graph window"
+	@printf "  %-38s %s\n" "make index" "every measurement in results/"
+	@printf "  %-38s %s\n" "python3 tools/compare_campaigns.py" "compare two results folders"
+	@printf "  %-38s %s\n" "make graph" "the graph window"
 	@printf "\n${CYAN}Servers and upkeep${NC}\n"
-	@printf "  %-36s %s\n" "make build" "build every server image"
-	@printf "  %-36s %s\n" "make test" "build, then check every server answers"
-	@printf "  %-36s %s\n" "make tidy" "free disk space (asks first)"
+	@printf "  %-38s %s\n" "make build" "build every server image"
+	@printf "  %-38s %s\n" "make test" "build, then check every server answers"
+	@printf "  %-38s %s\n" "make tidy" "free disk space (asks first)"
 	@printf "\n${CYAN}More help${NC}\n"
-	@printf "  %-36s %s\n" "make help <topic>" "start measure load meters ssh deploy"
-	@printf "  %-36s %s\n" "" "machine pieces running results"
-	@printf "  %-36s %s\n" "make help METERS" "one setting; make help oha: one plugin"
-	@printf "  %-36s %s\n" "make help-all" "every command"
+	@printf "  %-38s %s\n" "make help <topic>" "map start measure load meters ssh"
+	@printf "  %-38s %s\n" "" "deploy machine pieces running results"
+	@printf "  %-38s %s\n" "make help METERS" "one setting; make help oha: one plugin"
+	@printf "  %-38s %s\n" "make help-all" "every command"
 endif
 
 help-all:  ## Every command, with what it does (read from this Makefile)

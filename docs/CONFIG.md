@@ -22,13 +22,13 @@ Settings given on the command line win over the file, for that run only, and are
 | `cloud` | A rented machine: CPU settings where the provider allows them; shared hardware, so it measures after 10 minutes without calm and records why. Needs visible RAPL energy counters (bare-metal instances); the measurement stops at the start without them |
 | `untouched` | A machine you must not change (shared with others, or no rights): nothing is changed; if it never becomes calm, it measures anyway and records why |
 
-Ready-made pieces of the other settings (USE, configs/pieces/<kind>/) stack on top of each other; the file wins over every piece and SET over all. No config file is needed: `make run USE="load/steady-rate size/quick-try" SET="SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys"`. `make show` with the same USE and SET prints the settings without measuring, ready to save as a campaign file; `make profiles` lists the pieces:
+Ready-made pieces of the other settings (USE, configs/pieces/<kind>/) stack on top of each other; the file wins over every piece and SET over all. No config file is needed: `make run USE="load/rate size/quick" SET="SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys"`. `make show` with the same USE and SET prints the settings without measuring, ready to save as a campaign file; `make profiles` lists the pieces:
 
 | Piece | For | Settings |
 |---|---|---|
-| `load/as-fast-as-possible` | As fast as possible: the framework's own client sends a fixed number of requests per level (HTTP_REQUESTS), as in the published papers. | `LOAD_TOOL=python`, `HTTP_MAX_WORKERS=100`, `HTTP_CONNECTION=reuse` |
-| `load/steady-rate` | A steady load: oha sends 1000, then 5000, then 10000 requests per second, 60 s each, over 100 connections (latency counted fairly). Another tool: SET="LOAD_TOOL=k6". | `LOAD_TOOL=oha`, `HTTP_RATES=1000 5000 10000`, `HTTP_SECONDS=60`, `HTTP_CONNECTIONS=100` |
-| `size/quick-try` | A quick try that everything works: 1 repeat, small levels, short runs (minutes, not hours). | `REPEATS=1`, `HTTP_REQUESTS=1000`, `HTTP_RATES=1000`, `HTTP_SECONDS=10` |
+| `load/max` | As fast as possible: the framework's own client sends a fixed number of requests per level (HTTP_REQUESTS), as in the published papers. | `LOAD_TOOL=python`, `HTTP_MAX_WORKERS=100`, `HTTP_CONNECTION=reuse` |
+| `load/rate` | A steady load: oha sends 1000, then 5000, then 10000 requests per second, 60 s each, over 100 connections (latency counted fairly). Another tool: SET="LOAD_TOOL=k6". | `LOAD_TOOL=oha`, `HTTP_RATES=1000 5000 10000`, `HTTP_SECONDS=60`, `HTTP_CONNECTIONS=100` |
+| `size/quick` | A quick try that everything works: 1 repeat, small levels, short runs (minutes, not hours). | `REPEATS=1`, `HTTP_REQUESTS=1000`, `HTTP_RATES=1000`, `HTTP_SECONDS=10` |
 
 ## Machine profile and pieces
 
@@ -36,7 +36,7 @@ Ready-made pieces of the other settings (USE, configs/pieces/<kind>/) stack on t
 
 Default: `(empty)`
 
-Ready-made pieces of settings (configs/pieces/<kind>/, `make profiles` lists them), stacked in this order: a later piece wins over an earlier one, this file wins over every piece, and SET=... wins over all. A piece is named kind/name (size/quick-try); the bare name (quick-try) works when only one kind has it. A piece holds no machine settings (those are MACHINE profiles) and uses no other pieces. A name ending in .config is a piece file of your own. The saved bench.config of a measurement has every value the pieces gave, so it can be repeated even when a piece changes later.
+Ready-made pieces of settings (configs/pieces/<kind>/, `make profiles` lists them), stacked in this order: a later piece wins over an earlier one, this file wins over every piece, and SET=... wins over all. A piece is named kind/name (size/quick); the bare name (quick) works when only one kind has it. A piece holds no machine settings (those are MACHINE profiles) and uses no other pieces. A name ending in .config is a piece file of your own. The saved bench.config of a measurement has every value the pieces gave, so it can be repeated even when a piece changes later.
 
 Unit: piece names (kind/name), separated by spaces, or empty
 
