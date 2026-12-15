@@ -407,6 +407,12 @@ class Provenance(unittest.TestCase):
         with open(p) as fh:
             self.assertEqual(json.load(fh)["measurement"], "server_2026_repeats")
 
+    def test_framework_release_names_the_tag_and_commit(self):
+        release = self.rm.framework_release()
+        self.assertTrue(release)
+        self.assertIn(self.rm.framework_version().removesuffix("-dirty"), release)    # the same commit
+        self.assertEqual(release.endswith("-dirty"), self.rm.framework_version().endswith("-dirty"))
+
     def test_framework_version_marks_uncommitted_changes(self):
         dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
                                capture_output=True, text=True, cwd=ROOT).stdout.strip()

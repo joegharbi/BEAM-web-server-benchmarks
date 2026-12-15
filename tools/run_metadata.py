@@ -68,6 +68,12 @@ def framework_version():
     return commit + ("-dirty" if dirty else "")
 
 
+def framework_release():
+    """The framework as people name it: the last release tag, the commits since and the commit
+    (v1.7.0-87-g4708b42), with -dirty for uncommitted changes; the commit alone when there is no tag."""
+    return _run(["git", "describe", "--tags", "--always", "--dirty"], cwd=_TOOLS_DIR) or framework_version()
+
+
 def scaphandre_version():
     out = _run(["scaphandre", "--version"])
     return out.split()[-1] if out else ""
@@ -161,6 +167,7 @@ def docker_userland_proxy(daemon_json="/etc/docker/daemon.json"):
 def software_and_machine():
     return {
         "framework_version": framework_version(),
+        "framework_release": framework_release(),
         "scaphandre_version": scaphandre_version(),
         "scaphandre_package_version": scaphandre_package_version(),
         "docker_version": _run(["docker", "version", "--format", "{{.Server.Version}}"]),

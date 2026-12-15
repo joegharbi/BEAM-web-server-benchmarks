@@ -414,6 +414,11 @@ def header_rows(folder, config="", settings="", log=""):
     if total:
         size += f" · about {duration(left)}"
     rows += [("Size", size), ("Results", folder)]
+    import run_metadata
+    release = run_metadata.framework_release()
+    if release:
+        rows.append(("Framework", release + ("   (uncommitted changes: the results say so)" if release.endswith("-dirty")
+                                             else "")))
     if log:
         rows.append(("Log", log + "   (every detail)"))
     return plan.get("name") or "measurement", rows
@@ -1238,7 +1243,9 @@ def overview(console=None):
     to read more. Everything is read from the topics, the plugins and the folders."""
     import help_topics
     w = Writer(console)
-    w.title("WSEB", "energy and performance of web servers")
+    import run_metadata
+    release = run_metadata.framework_release()
+    w.title("WSEB", "energy and performance of web servers" + (f" · {release}" if release else ""))
     w.blank()
     w.para("A measurement starts each server, sends it a load, and measures the energy of the whole machine and "
            "the server's share of it. You describe what to measure in a file (or with ready-made pieces); the "
