@@ -1,6 +1,34 @@
 # BEAM Web Server Benchmarks
 
-A benchmarking framework for HTTP and WebSocket servers. This repository compares **BEAM languages** (Erlang, Elixir, Gleam) and their frameworks (Cowboy, Phoenix, Yaws, Mist). The framework is general-purpose: you can add other languages or benchmark types.
+A framework that measures the **energy and performance of web servers**: it starts each server, sends it a load,
+and measures the energy of the whole machine and the server's share of it. It makes the machine quiet first,
+repeats every measurement, records every setting and software version, and puts the machine back afterwards.
+This repository compares **BEAM languages** (Erlang, Elixir, Gleam) and their frameworks (Cowboy, Phoenix, Yaws,
+Mist), with Java and C as references; any other server in a Docker image can be added.
+
+![make help: how a measurement goes, where things live, and the main commands](docs/img/make-help.svg)
+
+```bash
+make init                                              # once: Python environment, server images
+make doctor                                            # is this machine ready? what to fix, if not
+make run USE=size/quick SET="SERVERS=st-erlang-pure-29-1-1"   # a first measurement of a few minutes
+make help                                              # the picture above: everything else from here
+```
+
+What it is built for:
+
+- **Repeatable.** A measurement is one short file (or ready-made pieces); every value it used, the framework
+  release and the software of the machine are saved with the results. `make reproduce` measures it again,
+  `make compare` puts two measurements side by side.
+- **Numbers you can defend.** The machine is made quiet (CPU speed, turbo, timers, Wi-Fi, other containers),
+  every run waits until the machine is calm, runs are shuffled and repeated, and failures are recorded, not
+  hidden.
+- **Plugins everywhere.** Load tools (oha, k6, vegeta, wrk2, ...), energy meters (Scaphandre, the laptop's own
+  counter, a USB-C power meter), where the server runs (Docker or native) and where the load comes from (this
+  machine or a second one over SSH) are one file each. `make new-plugin` writes one, ready to fill in.
+- **Several meters side by side**, run by run, so they can be compared.
+- **Long runs.** A live view (`make watch`, also over SSH), Ctrl-C asks before it stops, and `make resume`
+  continues where it stopped.
 
 ## Note on the high load HTTP results
 
@@ -15,7 +43,7 @@ We are investigating whether this reflects the servers or the measurement setup.
 - **Auto-discovery**: Finds all containers under `benchmarks/static/`, `benchmarks/dynamic/`, `benchmarks/websocket/`, `benchmarks/echo/`. No hardcoded lists.
 - **Echo**: TCP echo servers (C, Java, Erlang; `benchmarks/echo/`) with three tests: *connect* (the MIPRO 2024 echo paper: one message per connection, clients started 0.1 s apart or all at once), *burst* and *stream* on long-lived connections (`MEASURE=echo`, settings `ECHO_*`).
 - **Health checks**: Validates startup, HTTP/WebSocket response, large payloads, and ulimit before benchmarking.
-- **Measurement**: Runs containers under load with Scaphandre for energy and performance metrics.
+- **Measurement**: Runs each server under load with the chosen meters (Scaphandre by default) for energy and performance metrics.
 - **Visualization**: GUI for plotting results from CSV output.
 
 ```
@@ -31,7 +59,8 @@ make init → make build → make check-health → make run → make graph
 - **Scaphandre** (for energy): `sudo apt install scaphandre` on Debian 13. Version 1.0.3 prints `1.0.2` with `--version`
   (released with the old version number), so `metadata.json` also records the package version.
 
-Verify: `make check-tools`
+Verify: `make doctor` (it checks Docker, sudo, the disk, the charger, the server images and everything the chosen
+meters and load tools need, and says what to fix)
 
 ## Quick Start
 
@@ -428,6 +457,24 @@ Steps:
    and `EXPOSE 8001`, only the server running. Ensure ulimit 100000 (health check enforces this).
 3. Run `make build` → `make check-health` → `make run USE=size/quick SET="SERVERS=<your server>"`.
 
+## Adding a Plugin
+
+A load tool, a meter, a place where the server runs, a client machine or a workload is one file in
+`tools/plugins/<kind>/`. To add one:
+
+1. `make new-plugin KIND=meter NAME=wattmeter` writes `tools/plugins/meter/wattmeter.py`, ready to fill in. When a
+   kind has two base classes (meter: `Meter` fills the main energy columns, `SideMeter` adds its own), it asks for
+   one with `BASE=`.
+2. Fill in the `TODO` lines: the card at the top (`about`, `needs`, `settings`, `usage`: `make help` reads it) and
+   the methods the file lists, each with its base class's own description.
+3. Optional: `check()` says what this machine needs for it (a program, a port, a login); `make doctor` and the
+   start of every run ask it.
+4. `make help wattmeter` shows its page, `make doctor SET="METERS=scaphandre wattmeter"` checks the machine, and
+   `make check` runs the tests, which also check that every plugin keeps its contract.
+
+Nothing else changes: the config checks, the help and `make doctor` find the new file by themselves. A new setting
+it reads goes into `SCHEMA` in `tools/bench_config.py`, with its help text.
+
 ## Commands
 
 | Task           | Command                         |
@@ -436,6 +483,11 @@ Steps:
 | Health check   | `make check-health` (no build; use after `make build`) |
 | Container test | `make test` (build + health check; run before long `make run`) |
 | Benchmarks     | `make run CONFIG=<file>`, `make run USE=size/quick SET="SERVERS=<name>"` |
+| Ready?         | `make doctor` (same CONFIG, USE, SET as `make run`; reads only) |
+| Your own file  | `make new` (step by step; `FROM=<file>` starts from a copy) |
+| Compare        | `make compare A=results/<older> B=results/<newer>` |
+| Framework tests | `make check` (waits while a measurement runs) |
+| New plugin     | `make new-plugin KIND=<kind> NAME=<name>` |
 | Graphs         | `make graph`                    |
 | Clean results  | `make clean-results`            |
 | List every measurement | `make index`: rebuilds `results/index.json` (every folder: config, status running / finished / unfinished / abandoned, dates, machine, counts) and lists them; runs keep it up to date themselves |
