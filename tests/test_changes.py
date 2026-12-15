@@ -2711,6 +2711,58 @@ class Tidy(unittest.TestCase):
             self.assertIn('./tools/native_server.py tidy "${CFG_NATIVE_COPIES:-prune}" || true', fh.read())
 
 
+class AskQuiet(unittest.TestCase):
+    """Busy programs while the machine rested: Enter = measure the rest again, c or no answer = go on."""
+
+    def ask(self, answer=None, tty="file", seconds=2):
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "tty")
+        if tty == "file":
+            with open(path, "w") as fh:
+                fh.write(answer or "")
+        elif tty == "fifo":
+            os.mkfifo(path)
+        script = f"""
+            set -e
+            print_status() {{ echo "[$1] $2"; }}
+            ui_line() {{ echo "($1) $2"; }}
+            exec 3>&1
+            BENCH_TTY="{path}"; CFG_QUIET_ASK_SECONDS={seconds}
+            eval "$(sed -n '/^bench_ui_pause() {{$/,/^bench_ask_stop() {{$/p' "{ROOT}/scripts/run_benchmarks.sh" | sed '$d')"
+            {'sleep 5 <> "' + path + '" >/dev/null 2>&1 &' if tty == "fifo" else ''}
+            if bench_ask_quiet; then echo "again"; else echo "on"; fi
+        """
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
+                             start_new_session=True).stdout
+        shutil.rmtree(d)
+        return out
+
+    def test_enter_measures_again(self):
+        out = self.ask("\n")
+        self.assertIn("Close them, then press Enter", out)
+        self.assertTrue(out.strip().endswith("again"), out)
+
+    def test_c_goes_on(self):
+        out = self.ask("c\n")
+        self.assertIn("Going on with these programs running", out)
+        self.assertTrue(out.strip().endswith("on"), out)
+
+    def test_no_answer_goes_on(self):
+        out = self.ask(tty="fifo", seconds=1)
+        self.assertTrue(out.strip().endswith("on"), out)
+
+    def test_no_terminal_or_zero_never_asks(self):
+        for out in (self.ask(tty="none"), self.ask("\n", seconds=0)):
+            self.assertNotIn("Close them", out)
+            self.assertEqual(out.strip(), "on")
+
+    def test_run_measures_the_rest_again_and_setting_exists(self):
+        import bench_config
+        self.assertEqual(bench_config.parse("")["QUIET_ASK_SECONDS"], "60")
+        with open(os.path.join(ROOT, "scripts", "run_benchmarks.sh")) as fh:
+            self.assertIn("bench_ask_quiet || break", fh.read())
+
+
 class ConfirmStop(unittest.TestCase):
     """Ctrl-C asks whether to stop (y = stop, else or no answer = continue); the running step goes on."""
 

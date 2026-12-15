@@ -1943,24 +1943,54 @@ bench_on_ctrl_c() {
     bench_ask_stop
 }
 
+# The live view steps aside while a question is on the terminal (bench_ui_resume brings it back)
+bench_ui_pause() {
+    local ui_pid="${BENCH_UI_PID:-}" i
+    [ -n "$ui_pid" ] || return 0
+    # wait (at most 2 s) until the live view has taken its footer away, or it would draw over the question
+    rm -f "$RESULTS_DIR/.ui/paused"
+    kill -USR1 "$ui_pid" 2>/dev/null || true
+    for i in $(seq 20); do
+        [ -e "$RESULTS_DIR/.ui/paused" ] && break
+        sleep 0.1
+    done
+}
+
+bench_ui_resume() {
+    [ -n "${BENCH_UI_PID:-}" ] && { kill -USR2 "$BENCH_UI_PID" 2>/dev/null || true; }
+    return 0
+}
+
+# Other programs used CPU while the machine rested. Asks: close them and measure the rest again, or go on.
+# Returns 0 = measure again; 1 = go on (c, or no answer within QUIET_ASK_SECONDS, or nobody at a terminal).
+bench_ask_quiet() {
+    local tty="${BENCH_TTY:-/dev/tty}" seconds="${CFG_QUIET_ASK_SECONDS:-60}" answer="" rc=0
+    if [ "$seconds" -le 0 ] || ! { : < "$tty"; } 2>/dev/null; then
+        return 1
+    fi
+    BENCH_ASKING=1
+    bench_ui_pause
+    {
+        ui_line ask "Close them, then press Enter: the resting state is measured again without them."
+        printf '  c + Enter goes on as it is; Ctrl-C stops. No answer within %s s: it goes on (QUIET_ASK_SECONDS).\n' "$seconds"
+    } 2>/dev/null >&3 || true
+    read -r -t "$seconds" answer < "$tty" || rc=$?
+    BENCH_ASKING=""
+    bench_ui_resume
+    if [ "$rc" -eq 0 ] && [[ "$answer" != [cC]* ]]; then
+        return 0
+    fi
+    print_status "INFO" "Going on with these programs running (noted in the log)"
+    return 1
+}
+
 bench_ask_stop() {
     local tty="${BENCH_TTY:-/dev/tty}" seconds="${BENCH_STOP_CONFIRM_SECONDS:-30}" answer="" t0=$SECONDS rc
     if [ "$seconds" -le 0 ] || ! { : < "$tty"; } 2>/dev/null; then
         bench_stop
     fi
     BENCH_ASKING=1
-    # The live view steps aside while the question is on the terminal (and comes back after it)
-    local ui_pid="${BENCH_UI_PID:-}"
-    if [ -n "$ui_pid" ]; then
-        # wait (at most 2 s) until the live view has taken its footer away, or it would draw over the question
-        rm -f "$RESULTS_DIR/.ui/paused"
-        kill -USR1 "$ui_pid" 2>/dev/null || true
-        local i
-        for i in $(seq 20); do
-            [ -e "$RESULTS_DIR/.ui/paused" ] && break
-            sleep 0.1
-        done
-    fi
+    bench_ui_pause
     {
         printf '\n'
         ui_line ask "Stop the measurement? y + Enter stops it (settings put back; make resume continues later)."
@@ -1969,7 +1999,7 @@ bench_ask_stop() {
     rc=0
     read -r -t "$seconds" answer < "$tty" || rc=$?
     BENCH_ASKING=""
-    [ -n "$ui_pid" ] && { kill -USR2 "$ui_pid" 2>/dev/null || true; }
+    bench_ui_resume
     # read cut short before the timeout (a second Ctrl-C), or y: stop
     if [[ "$answer" == [yY]* ]] || { [ "$rc" -gt 128 ] && [ $((SECONDS - t0)) -lt "$seconds" ]; }; then
         print_status "WARNING" "Stopping (Ctrl-C confirmed)"
@@ -2261,15 +2291,18 @@ main() {
             print_status "INFO" "Letting the machine settle for ${CFG_SETTLE_SECONDS} s ..."
             bench_run sleep "$CFG_SETTLE_SECONDS"
         fi
-        print_status "INFO" "Measuring the resting state for ${CFG_RESTING_MEASURE_SECONDS} s ..."
         local _resting
-        mapfile -t _resting < <("$PYTHON_PATH" ./tools/readiness.py baseline --seconds "$CFG_RESTING_MEASURE_SECONDS" --programs)
-        read -r BENCH_RESTING_TEMP BENCH_RESTING_CPU <<< "${_resting[0]:-}"
-        # Who kept the machine busy while it rested: a quiet machine has nobody here
-        BENCH_BUSY_PROGRAMS=$(printf '%s\n' "${_resting[@]:1}" | awk 'NF {printf "%s%s %s%%", (n++ ? ", " : ""), $1, $2}')
-        if [ -n "$BENCH_BUSY_PROGRAMS" ]; then
+        while :; do
+            print_status "INFO" "Measuring the resting state for ${CFG_RESTING_MEASURE_SECONDS} s ..."
+            mapfile -t _resting < <("$PYTHON_PATH" ./tools/readiness.py baseline --seconds "$CFG_RESTING_MEASURE_SECONDS" --programs)
+            read -r BENCH_RESTING_TEMP BENCH_RESTING_CPU <<< "${_resting[0]:-}"
+            # Who kept the machine busy while it rested: a quiet machine has nobody here
+            BENCH_BUSY_PROGRAMS=$(printf '%s\n' "${_resting[@]:1}" | awk 'NF {printf "%s%s %s%%", (n++ ? ", " : ""), $1, $2}')
+            [ -n "$BENCH_BUSY_PROGRAMS" ] || break
             print_status "WARNING" "Not quiet: these programs used CPU while the machine rested (% of one core): $BENCH_BUSY_PROGRAMS. Close them for a measurement you publish (README: machine checklist)"
-        fi
+            # the resting values are the reference of every readiness check: measured again once they are closed
+            bench_ask_quiet || break
+        done
         # References the readiness checks compare to: fixed if configured, else the measured resting values
         BENCH_TEMP_REFERENCE="${CFG_READY_TEMP_REFERENCE_C:-$BENCH_RESTING_TEMP}"
         BENCH_CPU_REFERENCE="${CFG_READY_CPU_BUSY_REFERENCE_PERCENT:-$BENCH_RESTING_CPU}"

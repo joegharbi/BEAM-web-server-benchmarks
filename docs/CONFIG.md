@@ -295,6 +295,14 @@ How long the resting temperature and CPU use are measured, after SETTLE_SECONDS.
 
 Unit: seconds, 1 or more (one reading per second)
 
+### `QUIET_ASK_SECONDS`
+
+Default: `60`
+
+Other programs used CPU while the machine rested (e.g. a browser): the run names them and asks you to close them, then measures the resting state again (its values are the reference of every readiness check). With no answer within this time it goes on, so an unattended run never waits for long. Without a terminal (e.g. started by a script) it never asks.
+
+Unit: seconds, 0 = never ask
+
 ## Readiness check before every run, and the conditions during its load (configs/machine/ profiles)
 
 ### `READY_CHECK_EVERY_SECONDS`

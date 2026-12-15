@@ -473,6 +473,11 @@ SCHEMA = {
                  "ignore": "measure anyway"}),
     "SETTLE_SECONDS": dict(default="60", check=_int(0), unit="seconds",
         help="Wait after applying the machine settings, before the resting state is measured."),
+    "QUIET_ASK_SECONDS": dict(default="60", check=_int(0), unit="seconds, 0 = never ask",
+        help="Other programs used CPU while the machine rested (e.g. a browser): the run names them and asks you\n"
+             "to close them, then measures the resting state again (its values are the reference of every\n"
+             "readiness check). With no answer within this time it goes on, so an unattended run never waits\n"
+             "for long. Without a terminal (e.g. started by a script) it never asks."),
     "RESTING_MEASURE_SECONDS": dict(default="10", check=_int(1), unit="seconds, 1 or more (one reading per second)",
         help="How long the resting temperature and CPU use are measured, after SETTLE_SECONDS. Longer = a more\n"
              "trustworthy resting value on a noisy machine. Used as the reference by the readiness checks."),
@@ -675,7 +680,7 @@ SCHEMA = {
 
 # Settings that describe how the machine is prepared; the only ones a machine profile may contain
 MACHINE_KEYS = [k for k in SCHEMA if k.startswith(("ENV_", "READY_"))] + [
-    "ON_BATTERY", "SETTLE_SECONDS", "RESTING_MEASURE_SECONDS", "INVALID_RUN_RETRIES"]
+    "ON_BATTERY", "SETTLE_SECONDS", "RESTING_MEASURE_SECONDS", "QUIET_ASK_SECONDS", "INVALID_RUN_RETRIES"]
 PROFILES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "machine")
 USE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "pieces")
 
@@ -1018,6 +1023,7 @@ SHORT = {
     "ENV_MIN_BATTERY_PERCENT": "do not start below this battery level (%), 0 = no check",
     "ON_BATTERY": "laptop on battery: wait | stop | ignore",
     "SETTLE_SECONDS": "seconds to let the machine settle after the settings are applied",
+    "QUIET_ASK_SECONDS": "seconds to wait for you to close busy programs before it goes on; 0 = never ask",
     "RESTING_MEASURE_SECONDS": "seconds the resting temperature and CPU use are measured",
     "READY_CHECK_EVERY_SECONDS": "seconds between readiness checks",
     "READY_TEMP_REFERENCE_C": "reference temperature in C; empty = the measured resting temperature",
@@ -1102,7 +1108,7 @@ DOCS_LAYOUT = EXAMPLE_LAYOUT[:2] + [
      ["ENV_GOVERNOR", "ENV_TURBO", "ENV_CPU_SPEED", "ENV_POWER_PROFILE", "ENV_PAUSE_TIMERS", "ENV_PAUSE_SERVICES",
       "ENV_STOP_CONTAINERS", "ENV_KEEP_CONTAINERS", "ENV_SCREEN_BRIGHTNESS",
       "ENV_KEYBOARD_LIGHT", "ENV_WIFI", "ENV_BLUETOOTH", "ENV_TCP_TW_REUSE", "ENV_BATTERY_CHARGING",
-      "ENV_MIN_BATTERY_PERCENT", "ON_BATTERY", "SETTLE_SECONDS", "RESTING_MEASURE_SECONDS"]),
+      "ENV_MIN_BATTERY_PERCENT", "ON_BATTERY", "SETTLE_SECONDS", "RESTING_MEASURE_SECONDS", "QUIET_ASK_SECONDS"]),
     ("Readiness check before every run, and the conditions during its load (configs/machine/ profiles)",
      ["READY_CHECK_EVERY_SECONDS", "READY_TEMP_REFERENCE_C", "READY_TEMP_MARGIN_C",
       "READY_CPU_BUSY_REFERENCE_PERCENT", "READY_CPU_BUSY_MARGIN_PERCENT", "READY_NO_THROTTLING", "READY_CPU_SPEED",
