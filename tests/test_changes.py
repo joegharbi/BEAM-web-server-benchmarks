@@ -4478,3 +4478,37 @@ class CompareCampaigns(unittest.TestCase):
         self.assertIn("| kernel | 6.12.111 | 6.12.121 (changed) |", text)
         self.assertIn("image changed since the old measurement: b", text)
         self.assertIn("b (image changed) (3 failed now)", text)
+
+
+class MachineRecord(unittest.TestCase):
+    """15 Dec 2026: metadata.json also records BIOS, CPU microcode, firewall and Docker's port forwarder, so a
+    change between two measurements shows up in compare_campaigns.py (the BIOS update and ufw of Oct 2026 did not)."""
+
+    def test_fields_and_parsing(self):
+        import run_metadata as r
+        d = r.software_and_machine()
+        for k in ("bios_version", "cpu_microcode", "firewall", "docker_userland_proxy"):
+            self.assertIn(k, d)
+            self.assertIn(k, r.COMPARED)
+            self.assertIn(k, r.LABELS)
+        t = tempfile.mkdtemp()
+        conf, daemon = os.path.join(t, "ufw.conf"), os.path.join(t, "daemon.json")
+        self.assertEqual(r.firewall(conf), "none found")
+        with open(conf, "w") as fh:
+            fh.write("# comment\nENABLED=yes\nLOGLEVEL=low\n")
+        self.assertEqual(r.firewall(conf), "ufw on")
+        with open(conf, "w") as fh:
+            fh.write("ENABLED=no\n")
+        self.assertEqual(r.firewall(conf), "ufw off")
+        self.assertEqual(r.docker_userland_proxy(daemon), "on (default)")
+        with open(daemon, "w") as fh:
+            fh.write('{"userland-proxy": false}')
+        self.assertEqual(r.docker_userland_proxy(daemon), "off")
+
+    def test_old_metadata_without_them_is_no_difference(self):
+        import run_metadata as r
+        now = r.software_and_machine()
+        then = {k: v for k, v in now.items() if k not in ("bios_version", "cpu_microcode", "firewall",
+                                                          "docker_userland_proxy")}
+        diffs = [d for d in r.differences({"software_and_machine": then}) if d[0] in r.LABELS.values()]
+        self.assertEqual(diffs, [])

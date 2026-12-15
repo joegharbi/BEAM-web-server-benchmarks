@@ -120,6 +120,41 @@ def rapl_available():
     return bool(glob.glob("/sys/class/powercap/*rapl*:0"))
 
 
+def bios_version():
+    """The firmware's version and date ("N2YET49W (1.38) 03/19/2026"), readable without root; "" if unknown."""
+    v, d = _read("/sys/class/dmi/id/bios_version"), _read("/sys/class/dmi/id/bios_date")
+    v = re.sub(r"\(\s*(.*?)\s*\)", r"(\1)", " ".join((v or "").split()))
+    return " ".join(x for x in (v, d) if x)
+
+
+def cpu_microcode():
+    """The CPU's microcode revision (its own firmware, updated with the BIOS or the OS), "" if unknown."""
+    for line in (_read("/proc/cpuinfo") or "").splitlines():
+        if line.startswith("microcode"):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def firewall(ufw_conf="/etc/ufw/ufw.conf"):
+    """ufw on | ufw off | none found. Even when it lets the local traffic through, every packet passes its rules."""
+    text = _read(ufw_conf)
+    if text is None:
+        return "none found"
+    on = any(ln.strip().replace(" ", "").lower() == "enabled=yes" for ln in text.splitlines())
+    return "ufw on" if on else "ufw off"
+
+
+def docker_userland_proxy(daemon_json="/etc/docker/daemon.json"):
+    """Docker's port forwarder (docker-proxy), which relays traffic to localhost into containers: on (the default)
+    or off ("userland-proxy": false in daemon.json)."""
+    try:
+        with open(daemon_json, encoding="utf-8") as fh:
+            value = json.load(fh).get("userland-proxy", True)
+    except (OSError, ValueError):
+        return "on (default)"
+    return "on" if value else "off"
+
+
 def software_and_machine():
     return {
         "framework_version": framework_version(),
@@ -134,6 +169,10 @@ def software_and_machine():
         "memory_gb": memory_gb(),
         "virtualization": virtualization(),
         "rapl_available": rapl_available(),
+        "bios_version": bios_version(),
+        "cpu_microcode": cpu_microcode(),
+        "firewall": firewall(),
+        "docker_userland_proxy": docker_userland_proxy(),
     }
 
 
@@ -560,11 +599,14 @@ def write_start(path, settings):
 # What must be the same to continue a measurement in the same folder (resume), and what is
 # reported when a measurement is made again (reproduce).
 COMPARED = ("framework_version", "scaphandre_version", "scaphandre_package_version", "docker_version",
-            "python_version", "os", "kernel", "cpu_model", "logical_cpus", "memory_gb", "virtualization")
+            "python_version", "os", "kernel", "cpu_model", "logical_cpus", "memory_gb", "virtualization",
+            "bios_version", "cpu_microcode", "firewall", "docker_userland_proxy")
 LABELS = {"framework_version": "Framework (git commit)", "scaphandre_version": "Scaphandre",
           "scaphandre_package_version": "Scaphandre package", "docker_version": "Docker",
           "python_version": "Python", "os": "Operating system", "kernel": "Kernel", "cpu_model": "CPU",
-          "logical_cpus": "Logical CPUs", "memory_gb": "Memory (GB)", "virtualization": "Virtualization"}
+          "logical_cpus": "Logical CPUs", "memory_gb": "Memory (GB)", "virtualization": "Virtualization",
+          "bios_version": "BIOS", "cpu_microcode": "CPU microcode", "firewall": "Firewall",
+          "docker_userland_proxy": "Docker port forwarder (docker-proxy)"}
 
 
 def file_sha256(path):

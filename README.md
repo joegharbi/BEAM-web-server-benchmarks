@@ -196,7 +196,7 @@ What only you can do, before a long measurement:
 |---|---|
 | `static/`, `dynamic/`, `websocket/` `*.csv` | One row per run, in six blocks (below) |
 | `<family>/summary.csv`, `*_summary.csv` | Per configuration: n, mean, sd, 95% confidence interval, median, Q1, Q3, IQR, min, max, CV%, and the energy mean after the IQR and Hampel outlier rules |
-| `metadata.json` | How the measurement was made: framework version, Scaphandre (program and package version), Docker, Python, OS, kernel, CPU, memory, all settings, machine state at the start and end (governor, turbo, charger, battery, screen brightness, Wi-Fi, Bluetooth, temperature), and the exact ID of every image measured |
+| `metadata.json` | How the measurement was made: framework version, Scaphandre (program and package version), Docker, Python, OS, kernel, CPU, memory, BIOS, CPU microcode, firewall (ufw on or off), Docker's port forwarder (docker-proxy on or off), all settings, machine state at the start and end (governor, turbo, charger, battery, screen brightness, Wi-Fi, Bluetooth, temperature), and the exact ID of every image measured |
 | `bench.config`, `bench.config.resolved` | The config used, and every setting with the value actually used (defaults included) |
 | `schedule.txt` | Shuffle seed and the order of the servers in every pass |
 | `progress.txt` | Finished measurements, used to resume |

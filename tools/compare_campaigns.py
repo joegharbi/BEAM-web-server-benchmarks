@@ -6,7 +6,7 @@
 For every (kind, server, level) measured in both: the new median next to the old median and the old range (min to
 max of its repeats), for container energy, laptop energy and requests per second. A value is "same" when the new
 median lies inside the old range, or within --tolerance percent of the old median; otherwise "DIFFERENT".
-Also: the software of both (framework, kernel, Docker, Scaphandre) and the servers whose image changed in between,
+Also: the software of both (framework, kernel, Docker, Scaphandre, BIOS, microcode, firewall, docker-proxy) and the servers whose image changed in between,
 from each folder's metadata.json. Writes markdown (to --out, else to the screen). Only the standard library and
 csv_columns (old column names read under their current names).
 """
@@ -23,7 +23,8 @@ import csv_columns  # noqa: E402
 
 METRICS = ["Container Energy (J)", "Host Energy (J)", "Requests/s"]
 KINDS = ("static", "dynamic")
-VERSIONS = ("framework_version", "kernel", "docker_version", "scaphandre_version", "python_version")
+VERSIONS = ("framework_version", "kernel", "docker_version", "scaphandre_version", "python_version", "bios_version",
+            "cpu_microcode", "firewall", "docker_userland_proxy")      # the last four recorded from 15 Dec 2026
 
 
 def number(text):
