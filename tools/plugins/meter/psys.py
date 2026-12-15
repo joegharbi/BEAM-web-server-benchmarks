@@ -10,6 +10,8 @@ import subprocess
 import sys
 import time
 
+from plugins.meter import SideMeter
+
 SAMPLER = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "psys_sampler.py")
 
 
@@ -44,13 +46,16 @@ def _at(samples, t):
     return None
 
 
-class Plugin:
+class Plugin(SideMeter):
     # What `make help` says about it (read from this file, never imported for that)
     about = ("Our own reader of the laptop's whole energy counter (RAPL psys) every 0.5 s; the server's share by "
              "its CPU time; adds its own columns; if it cannot start, they stay empty and the run goes on")
     needs = ("the RAPL psys counter (most Intel laptops)", "root, through sudo")
     settings = ()
     usage = "METERS=scaphandre psys"
+    columns = ("Host Energy, psys (J)", "Container Energy, psys (J)", "Energy Window Coverage, psys")
+    per_session = False
+    required = False
     name = "psys"
 
     def __init__(self, output_file, python=sys.executable):
@@ -76,6 +81,27 @@ class Plugin:
             self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             subprocess.run(["sudo", "pkill", "-f", SAMPLER], capture_output=True, check=False)
+
+    # -- as a side meter of measure_core (plugins/meter/__init__.py SideMeter)
+    @classmethod
+    def for_run(cls, raw_prefix, session_log=""):
+        return cls(raw_prefix + ".psys.txt")
+
+    def start_run(self):
+        self.start()
+
+    def stop_run(self):
+        self.stop()
+
+    def fields(self, t0, t1, cpu_s):
+        p = self.window(t0, t1, cpu_s)
+        return {"Host Energy, psys (J)": round(p["psys_host_energy_j"], 6) if "psys_host_energy_j" in p else "",
+                "Container Energy, psys (J)": round(p["psys_server_energy_j"], 6)
+                if p.get("psys_server_energy_j") is not None else "",
+                "Energy Window Coverage, psys": p["psys_coverage"]}
+
+    def discard_raw(self):
+        os.remove(self.output_file)
 
     def window(self, t0, t1, cpu_s=None):
         """The laptop's energy over [t0, t1], and each part's share: cpu_s = {"server": CPU seconds, ...}."""

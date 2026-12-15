@@ -1,7 +1,7 @@
 # Campaigns
 
 Quick runs need no file: ready-made pieces of settings (`make profiles` lists them, configs/pieces/<kind>/) stack
-in order, and SET wins over them (`make help TOPIC=pieces`):
+in order, and SET wins over them (`make help pieces`):
 
     make show USE="load/fixed-rates size/smoke" SET="SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys tc66"
     make run  USE="load/fixed-rates size/smoke" SET="SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys tc66"

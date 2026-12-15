@@ -3105,6 +3105,118 @@ class StaleImages(unittest.TestCase):
         self.assertIn('recipe=$("$PYTHON" ./tools/run_metadata.py recipe-hash "$d")', src)
 
 
+
+class SideMeters(unittest.TestCase):
+    """Meters next to the primary one: the core knows them only through the SideMeter contract."""
+
+    def setUp(self):
+        import plugins
+        self.plugins = plugins
+
+    def test_primary_and_side_meters_come_from_the_cards(self):
+        self.assertEqual(self.plugins.names("meter"), ["scaphandre"])
+        for name in ("psys", "tc66"):
+            self.assertTrue(issubclass(self.plugins.side_meter(name), self.plugins.meter.SideMeter))
+        for bad in ("scaphandre", "nope"):
+            with self.assertRaises(ValueError):
+                self.plugins.side_meter(bad)
+
+    def test_core_has_no_meter_names(self):
+        with open(os.path.join(ROOT, "tools", "measure_core.py")) as fh:
+            code = "\n".join(l for l in fh if not l.lstrip().startswith("#"))
+        for word in ("psys", "Psys", "Scaphandre"):
+            self.assertFalse(word in code.split('"""', 2)[-1], word)    # the docstring may name examples
+
+    def test_csv_columns_follow_the_cards(self):
+        import csv_columns
+        cols = [c for name in ("psys", "tc66") for c in self.plugins.side_meter(name).columns]
+        self.assertEqual(csv_columns.OTHER_METERS, cols)
+
+    def test_fields_as_before(self):
+        psys = self.plugins.side_meter("psys")
+        m = psys.for_run("/nowhere/run1")
+        m.window = lambda t0, t1, cpu: {"psys_host_energy_j": 12.3456789, "psys_server_energy_j": None,
+                                        "psys_coverage": 0.98}
+        self.assertEqual(m.fields(0, 1, {"server": None}),
+                         {"Host Energy, psys (J)": 12.345679, "Container Energy, psys (J)": "",
+                          "Energy Window Coverage, psys": 0.98})
+        m.window = lambda t0, t1, cpu: {"psys_coverage": 0.0}
+        self.assertEqual(m.fields(0, 1, {"server": None})["Host Energy, psys (J)"], "")
+        tc66 = self.plugins.side_meter("tc66")
+        self.assertIsNone(tc66.for_run("/nowhere/run1", ""))           # no session log: it does not record
+        d = tempfile.mkdtemp()
+        log = os.path.join(d, "tc66.txt")
+        with open(log, "w") as fh:
+            fh.write("# start\n")
+            for i in range(41):                                         # 10 W for 20 s
+                fh.write(f"{100 + i * 0.5:.3f} 20.0 0.5 10.0 0\n")
+        f = tc66.for_run("/nowhere/run1", log).fields(102.0, 112.0, {"server": None})
+        self.assertAlmostEqual(f["Host Energy, TC66 (J)"], 100.0, places=3)
+        self.assertEqual(f["Energy Window Coverage, TC66"], 1.0)
+        shutil.rmtree(d)
+
+    def test_session_logs_and_side_meters_of_a_run(self):
+        import measure_core
+        env = {"MEASURE_METERS": "scaphandre psys tc66", "MEASURE_METER_LOGS": "tc66=/x/tc66_1.txt; other=/y"}
+        old = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)
+        try:
+            self.assertEqual(measure_core.session_logs(), {"tc66": "/x/tc66_1.txt", "other": "/y"})
+            ms = measure_core.side_meters("/r/run1.json")
+            self.assertEqual([m.name for m in ms], ["psys", "tc66"])
+            self.assertEqual((ms[0].output_file, ms[1].log_file), ("/r/run1.psys.txt", "/x/tc66_1.txt"))
+            os.environ["MEASURE_METER_LOGS"] = ""
+            self.assertEqual([m.name for m in measure_core.side_meters("/r/run1.json")], ["psys"])
+        finally:
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def test_session_helper_lists_only_per_session_meters(self):
+        out = subprocess.run([PY, "tools/meters.py", "session", "scaphandre", "psys", "tc66"], cwd=ROOT,
+                             env={**os.environ, "CFG_TC66_PORT": "/dev/ttyUSB7"}, capture_output=True, text=True,
+                             check=True).stdout.splitlines()
+        self.assertEqual(len(out), 1)
+        name, label, *cmd = out[0].split("\t")
+        self.assertEqual((name, cmd[-2:]), ("tc66", ["{log}", "/dev/ttyUSB7"]))
+        self.assertIn("/dev/ttyUSB7", label)
+        out = subprocess.run([PY, "tools/meters.py", "session", "scaphandre", "psys"], cwd=ROOT,
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out, "")
+
+    def test_run_script_starts_and_stops_session_meters(self):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "bin"))
+        os.makedirs(os.path.join(d, "res"))
+        fake = os.path.join(d, "recorder")
+        with open(fake, "w") as fh:                   # stands in for tools/tc66.py: readings until stopped
+            fh.write("#!/bin/bash\n[ \"$3\" = /dev/bad ] && { echo no port $3 >&2; exit 1; }\n"
+                     "trap 'echo stopped > \"$2.stopped\"; exit 0' TERM\n"
+                     "echo '# start' > \"$2\"; while :; do echo \"$(date +%s.%N) 20 0.5 10 0\" >> \"$2\"; "
+                     "sleep 0.05; done\n")
+        with open(os.path.join(d, "bin", "sudo"), "w") as fh:
+            fh.write(f"#!/bin/bash\n[ \"$1\" = -n ] && shift\n"
+                     f"[[ \"$2\" == */tools/tc66.py ]] && {{ shift; exec {fake} \"$@\"; }}\nexec \"$@\"\n")
+        for f in (fake, os.path.join(d, "bin", "sudo")):
+            os.chmod(f, 0o755)
+        script = ("print_status() { echo \"[$1] $2\"; }\n"
+                  "eval \"$(sed -n '/^BENCH_SESSION_PIDS=()/,/^bench_restore_environment/p' "
+                  "scripts/run_benchmarks.sh | sed '$d')\"\n"
+                  "bench_start_session_meters; echo \"LOGS=$MEASURE_METER_LOGS\"; sleep 0.2; bench_stop_session_meters\n")
+        def run(port):
+            env = {**os.environ, "PATH": os.path.join(d, "bin") + ":" + os.environ["PATH"], "PYTHON_PATH": PY,
+                   "RESULTS_DIR": os.path.join(d, "res"), "CFG_METERS": "scaphandre tc66", "CFG_TC66_PORT": port}
+            return subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True,
+                                  timeout=60)
+        r = run("/dev/ttyACM0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, r"LOGS=tc66=.*/res/tc66_\d+_\d+\.txt")
+        self.assertEqual(len(glob.glob(os.path.join(d, "res", "tc66_*.txt.stopped"))), 1)
+        r = run("/dev/bad")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("No readings from the tc66 meter", r.stdout)
+        self.assertIn("no port /dev/bad", r.stdout)
+        shutil.rmtree(d)
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -4411,7 +4523,7 @@ class PluginCatalog(unittest.TestCase):
         self.assertNotIn("idle", plugins.selectable("loadgen"))                 # experiments only
         with self.assertRaises(bench_config.ConfigError) as e:
             bench_config.parse("LOAD_TOOL=ohaa\n")
-        self.assertIn("make help TOPIC=load", str(e.exception))
+        self.assertIn("make help load", str(e.exception))
         primary = [c.key for c in plugins.catalog("meter") if c.primary]
         self.assertEqual(primary, ["scaphandre"])
         for meters, ok in (("scaphandre psys tc66", True), ("psys", False), ("scaphandre nope", False),
@@ -4475,8 +4587,19 @@ class HelpTopics(unittest.TestCase):
 
     def test_plain_text_and_make(self):
         self.assertIn("ssh-copy-id", self.page("ssh", plain=True))
-        r = subprocess.run(["make", "-s", "help", "TOPIC=ssh"], cwd=ROOT, capture_output=True, text=True, timeout=60)
-        self.assertIn("ssh-copy-id", r.stdout)
+        for args in (["help", "ssh"], ["help", "TOPIC=ssh"]):         # make help ssh, and the long form
+            r = subprocess.run(["make", "-s", *args], cwd=ROOT, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("ssh-copy-id", r.stdout)
+        r = subprocess.run(["make", "-s", "help", "METERS"], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        self.assertIn("a primary one first", r.stdout)
+        # a topic named like a command is only help: make help run / test never measures or builds anything
+        for word in ("run", "test", "clean-results"):
+            r = subprocess.run(["make", "-n", "help", word], cwd=ROOT, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            lines = [l for l in r.stdout.splitlines() if l.strip() and l.strip() != ":"]
+            self.assertEqual(len(lines), 1, r.stdout)
+            self.assertTrue(lines[0].endswith(f'tools/ui.py topic "{word}"'), r.stdout)
         overview = subprocess.run(["make", "-s", "help"], cwd=ROOT, capture_output=True, text=True).stdout
         import help_topics
         for name in help_topics.TOPICS:                     # the overview names every topic

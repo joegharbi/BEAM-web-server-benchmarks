@@ -1,4 +1,4 @@
-"""The topics of `make help TOPIC=<topic>`: what each one is about, how to use it, with examples.
+"""The topics of `make help <topic>`: what each one is about, how to use it, with examples.
 
 Only the words that are not written anywhere else live here. The plugins of a topic come from their own files
 (tools/plugins, catalog()), the settings from their own help (bench_config.SCHEMA), the pieces and machine profiles
@@ -15,7 +15,7 @@ TOPICS = {
         intro="Set up once, try a short measurement, read its results, then measure a whole campaign.",
         steps=("make init  sets up the Python environment, builds the server images and checks the machine",
                "make run USE=size/smoke SET=\"SERVERS=st-erlang-pure-29-1-1\"  a first measurement of a few minutes",
-               "Read the table at the end; the files are in results/<time>/ (make help TOPIC=results)",
+               "Read the table at the end; the files are in results/<time>/ (make help results)",
                "make run CONFIG=campaigns/paper/static.config  a whole campaign (campaigns/README.md)"),
         see=("measure", "pieces", "running")),
     "measure": dict(
@@ -72,7 +72,7 @@ TOPICS = {
         notes=("No second machine yet: experiments/load-tools/client-box/box.sh up starts a pretend one in a "
                "container (its CPU still counts here, so it only tests the set-up).",
                "Native servers (DEPLOY=native) behind a firewall: allow the client to the server's port.",
-               "This machine reached over SSH too: start long runs inside tmux (make help TOPIC=running)."),
+               "This machine reached over SSH too: start long runs inside tmux (make help running)."),
         see=("load", "machine", "running")),
     "deploy": dict(
         title="Deploy: where the server runs",

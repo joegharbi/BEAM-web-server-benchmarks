@@ -58,7 +58,7 @@ def _meters(v):
         near = [m for u in unknown for m in difflib.get_close_matches(u, list(cards), n=1)]
         bad = (" ".join(unknown) or "twice") if names else "empty"
         raise ValueError((f"has {bad}; did you mean {' '.join(near)}? " if near else f"has {bad}; ")
-                         + f"Known meters: {', '.join(cards)}, each once (make help TOPIC=meters)")
+                         + f"Known meters: {', '.join(cards)}, each once (make help meters)")
     first = [k for k, c in cards.items() if c.primary]
     if not cards[names[0]].primary:
         raise ValueError(f"must start with {' or '.join(first)} (it fills the Container and Host Energy columns)")
@@ -72,7 +72,7 @@ def _plugin(kind):
         if v not in names:
             near = difflib.get_close_matches(v, names, n=1)
             raise ValueError((f"is not known; did you mean {near[0]}? " if near else "")
-                             + f"Known: {', '.join(names)} (make help TOPIC={kind_topic(kind)})")
+                             + f"Known: {', '.join(names)} (make help {kind_topic(kind)})")
         return v
     return check
 
@@ -183,7 +183,7 @@ def _deploy(v):
     """Deploy plugin names (tools/plugins/deploy/: container, native), one or more, each once."""
     items, known = v.split(), plugins.selectable("deploy")
     if not items or len(set(items)) != len(items) or not set(items) <= set(known):
-        raise ValueError(f"must be {', '.join(known)}, or several separated by spaces (make help TOPIC=deploy)")
+        raise ValueError(f"must be {', '.join(known)}, or several separated by spaces (make help deploy)")
     return " ".join(items)
 
 
@@ -625,11 +625,11 @@ SCHEMA = {
                  "wifi": "both on Wi-Fi (keep ENV_WIFI unchanged)",
                  "routed": "through a router or the internet (a cloud client)",
                  "container": "the pretend client machine on this laptop (client-box)"}),
-    "METERS": dict(default="scaphandre psys", check=_meters, unit="meter names, Scaphandre first",
+    "METERS": dict(default="scaphandre psys", check=_meters, unit="meter names, a primary one first",
         help="The energy meters of every run (docs/DESIGN_PLUGINS.md 4.3), one plugin each in tools/plugins/meter/.\n"
              "The first is the primary meter: it fills the Container and Host Energy columns. Each other meter adds\n"
              "its own columns at the end of the CSV, so the meters can be compared run by run. What a meter needs and\n"
-             "what happens when it fails: make help TOPIC=<meter>.",
+             "what happens when it fails: make help <meter>.",
         options=plugin_options("meter")),
     "TC66_PORT": dict(default="/dev/ttyACM0", check=lambda v: v, unit="serial port",
         help="Where the TC66 meter is plugged in (METERS with tc66)."),
@@ -1031,9 +1031,9 @@ SHORT = {
     "SSH_KEY": "SSH key for CLIENT; empty = the usual one",
     "SERVER_HOST": "the server's address as the client reaches it; auto = found",
     "LINK": "network between the machines: auto | ethernet | thunderbolt | wifi | routed | container",
-    "METERS": "energy meters of every run, Scaphandre first: " + " ".join(
-        n if n == "scaphandre" else f"[{n}]"
-        for n in sorted(plugins.selectable("meter"), key=lambda n: n != "scaphandre")),
+    "METERS": "energy meters of every run, a primary one first: " + " ".join(
+        c.key if c.primary else f"[{c.key}]"
+        for c in sorted((c for c in plugins.catalog("meter") if c.selectable), key=lambda c: not c.primary)),
     "TC66_PORT": "serial port of the TC66 meter (METERS with tc66)",
     "SCAPH_STEP_MS": "Scaphandre sampling step (ms)",
     "IDLE_SECONDS": "measure each server idle this long before its load; 0 = off",

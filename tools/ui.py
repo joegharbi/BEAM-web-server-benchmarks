@@ -989,7 +989,7 @@ def profiles(console=None):
     w.blank()
     w.para("A later piece wins over an earlier one; the config file wins over every piece, and SET over all. "
            "Single settings need no piece: SET=\"METERS=scaphandre psys\". make show prints the result; "
-           "make help TOPIC=pieces explains more.")
+           "make help pieces explains more.")
     return 0
 
 
@@ -1153,7 +1153,7 @@ def _plugin_block(w, card, name_w):
 
 
 def topic(word="", console=None):
-    """make help TOPIC=<word>: one topic, one setting, or one plugin; the list of topics when the word is unknown."""
+    """make help <word>: one topic, one setting, or one plugin; the list of topics when the word is unknown."""
     import bench_config
     import help_topics
     import plugins
@@ -1174,7 +1174,7 @@ def topic(word="", console=None):
         w.command(f"make run CONFIG=<file> SET=\"{key}=<value>\"", "for this run only, winning over the file")
         home = help_topics.topic_of_setting(key)
         if home:
-            w.para(f"More: make help TOPIC={home}")
+            w.para(f"More: make help {home}")
         return 0
     if what == "plugin":
         kind, name = key
@@ -1189,22 +1189,22 @@ def topic(word="", console=None):
                 w.para(" ".join(para.split()))
         home = help_topics.topic_of_kind(kind)
         w.blank()
-        more = f" · More: make help TOPIC={home}" if home else ""
+        more = f" · More: make help {home}" if home else ""
         w.para(f"File: tools/plugins/{kind}/{name.replace('-', '_')}.py{more}")
         return 0
     if what == "unknown":
         if word:
             w.para(f"No help topic '{word}'." + (f" Did you mean: {', '.join(key)}?" if key else ""))
             w.blank()
-        w.title("Help topics", "make help TOPIC=<topic>")
+        w.title("Help topics", "make help <topic>")
         w.blank()
         w.pairs([(name, t["title"]) for name, t in help_topics.TOPICS.items()])
         w.blank()
-        w.para("Also one setting (make help TOPIC=METERS) or one plugin (make help TOPIC=oha). "
+        w.para("Also one setting (make help METERS) or one plugin (make help oha). "
                "Every command: make help-all.")
         return 0
     t = help_topics.TOPICS[key]
-    w.title(t["title"], f"make help TOPIC={key}")
+    w.title(t["title"], f"make help {key}")
     w.blank()
     w.para(t["intro"])
     if t.get("steps"):
@@ -1213,7 +1213,7 @@ def topic(word="", console=None):
     if t.get("kind"):
         title, about, setting = plugins.KINDS[t["kind"]]
         w.section(f"{title} ({setting})", f"each is one file in tools/plugins/{t['kind']}/; a new file adds one")
-        cards = [c for c in plugins.catalog(t["kind"]) if c.selectable]
+        cards = sorted((c for c in plugins.catalog(t["kind"]) if c.selectable), key=lambda c: not c.primary)
         name_w = max(len(c.key) for c in cards) + 2
         for card in cards:
             _plugin_block(w, card, name_w)
@@ -1224,7 +1224,7 @@ def topic(word="", console=None):
         w.section("Pieces (USE=)")
         w.pairs([(name, about) for _, name, about, _ in bench_config.profiles_rows()])
     if t.get("settings"):
-        w.section("Settings", "make help TOPIC=<SETTING> explains one; make show lists the values a run would use")
+        w.section("Settings", "make help <SETTING> explains one; make show lists the values a run would use")
         w.pairs([(k, f"{bench_config.SHORT.get(k, '')}  (default: {bench_config.SCHEMA[k]['default'] or 'empty'})")
                  for k in t["settings"]])
     if t.get("examples"):
@@ -1236,7 +1236,7 @@ def topic(word="", console=None):
         w.bullets(t["notes"])
     if t.get("see"):
         w.blank()
-        w.para("See also: " + ", ".join(f"make help TOPIC={x}" for x in t["see"]))
+        w.para("See also: " + ", ".join(f"make help {x}" for x in t["see"]))
     return 0
 
 

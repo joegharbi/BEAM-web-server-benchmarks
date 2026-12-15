@@ -3,7 +3,7 @@ workload and every deploy. What differs comes from plugins (tools/plugins/):
 
   deploy    where the server runs (container, native)
   workload  what load it gets (http, websocket)
-  meter     how its energy is measured (scaphandre; other meters next to it: MEASURE_METERS, step 6b)
+  meter     how its energy is measured (the primary meter, --meter; side meters next to it: MEASURE_METERS)
 
 measure_docker.py (HTTP) and measure_websocket.py (WebSocket) are its entry points, with their
 command lines as before. The steps of measure():
@@ -74,14 +74,17 @@ MANUAL_DIR = os.path.join("results", "manual")
 # Required tools and how to install them (shown when missing)
 REQUIRED_TOOLS = {
     "docker": "Install Docker (e.g. apt install docker.io) and ensure the docker daemon is running.",
-    "scaphandre": "Install Scaphandre (e.g. cargo install scaphandre) and ensure it is in PATH.",
 }
 
 
-def check_prerequisites():
-    """Check all required tools are available; exit with error before any measurement if not."""
+def check_prerequisites(meter_tool=""):
+    """Check all required tools are available (Docker and the primary meter's program); exit with error before any
+    measurement if not."""
     missing = []
-    for name, install_hint in REQUIRED_TOOLS.items():
+    tools = dict(REQUIRED_TOOLS)
+    if meter_tool:
+        tools[meter_tool] = f"Install {meter_tool} and ensure it is in PATH (make help meters)."
+    for name, install_hint in tools.items():
         result = subprocess.run(["which", name], capture_output=True, text=True, check=False)
         if result.returncode != 0 or not (result.stdout or "").strip():
             missing.append((name, install_hint))
@@ -148,7 +151,7 @@ def add_common_arguments(parser):
     parser.add_argument('--port_mapping', type=str, default='8001:80', help="Port mapping (default: 8001:80)")
     parser.add_argument('--network', type=str, default='bridge', choices=['bridge', 'host'], help="Network mode (default: bridge)")
     parser.add_argument('--output_csv', type=str, default=None, help="Output CSV file path (default: results/manual/<container_name>.csv)")
-    parser.add_argument('--output_json', type=str, default=None, help="Scaphandre's raw log (default: results/manual/raw/<time>.json)")
+    parser.add_argument('--output_json', type=str, default=None, help="the primary meter's raw log (default: results/manual/raw/<time>.json)")
     parser.add_argument('--verbose', action='store_true', help="Enable verbose logging")
     parser.add_argument('--deploy', choices=plugins.names("deploy"), default='container',
                         help="where the server runs (tools/plugins/deploy/): container = the image in Docker (default); "
@@ -278,13 +281,35 @@ def load_cpu(sampled, cpu_start, cpu_end, runtime, name):
     return {"avg": total / runtime, "peak": sampled.get('peak', 0.0), "total": total}
 
 
+def session_logs():
+    """{meter: log file} of the per-session side meters run_benchmarks.sh started (MEASURE_METER_LOGS="tc66=/path")."""
+    out = {}
+    for item in os.environ.get("MEASURE_METER_LOGS", "").split(";"):
+        if "=" in item:
+            k, v = item.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def side_meters(output_json):
+    """The side meters of this run (MEASURE_METERS after the primary one), in the order given."""
+    logs = session_logs()
+    out = []
+    for name in os.environ.get("MEASURE_METERS", "").split()[1:]:
+        m = plugins.side_meter(name).for_run(os.path.splitext(output_json)[0], logs.get(name, ""))
+        if m is not None:
+            out.append(m)
+    return out
+
+
 def measure(args, workload):
     """One measurement of one server (the steps in the module docstring)."""
     quiet = is_measure_quiet() and not args.verbose
     say = measure_quiet_msg if quiet else (lambda body: None)
 
     # 1. tools, paths, port, meter
-    check_prerequisites()  # Exit with error before any measurement if anything is missing
+    meter_class = plugins.load("meter", args.meter)
+    check_prerequisites(meter_class.tool)  # Exit with error before any measurement if anything is missing
     docker_path = subprocess.run(["which", "docker"], capture_output=True, text=True, check=True).stdout.strip()
     num_cores = os.cpu_count()
     name = args.container_name or args.server_image
@@ -293,13 +318,10 @@ def measure(args, workload):
     if os.path.dirname(output_csv):
         os.makedirs(os.path.dirname(output_csv), exist_ok=True)
     port_in_use(args.port_mapping.split(":")[0])
-    meter = plugins.load("meter", args.meter)(output_json)
+    meter = meter_class(output_json)
     meter.prepare()
-    # Other meters next to the main one (METERS in the config; by hand: none), each with its own columns
-    psys = None
-    if "psys" in os.environ.get("MEASURE_METERS", "").split()[1:]:
-        from plugins.meter import psys as psys_meter
-        psys = psys_meter.Plugin(os.path.splitext(output_json)[0] + ".psys.txt")
+    # Side meters next to the primary one (METERS in the config; by hand: none), each with its own columns
+    side = side_meters(output_json)
 
     # 2. the server, until it answers
     deploy = plugins.load("deploy", args.deploy)(args.server_image, name, args.port_mapping, args.network, docker_path)
@@ -320,15 +342,17 @@ def measure(args, workload):
     pre_load = pre_load_check(deploy.stop)
 
     # 4. the meter, and the idle window
-    say(f"{name} | Scaphandre power sampling + {workload.name} load | {workload.describe(args, url)}")
-    logger.info("Starting Scaphandre...")
+    say(f"{name} | {args.meter} power sampling + {workload.name} load | {workload.describe(args, url)}")
+    logger.info("Starting %s...", args.meter)
     meter.start()
-    if psys is not None:
+    for m in list(side):
         try:
-            psys.start()
-        except (RuntimeError, OSError) as e:          # a second meter must never cost the run
-            logger.warning("%s | psys meter did not start (%s); its columns stay empty", name, e)
-            psys = None
+            m.start_run()
+        except (RuntimeError, OSError) as e:          # a side meter that is not required must never cost the run
+            if m.required:
+                raise
+            logger.warning("%s | %s meter did not start (%s); its columns stay empty", name, m.name, e)
+            side.remove(m)
     time.sleep(2)
     if args.idle_s > 0:
         say(f"{name} | idle {args.idle_s:g}s (measured, {workload.idle_note}) …")
@@ -382,12 +406,12 @@ def measure(args, workload):
     resource_thread.join()
 
     # 6. the energy of the load window, the processes in the server's box, stop the server
-    say(f"{name} | stopping Scaphandre + appending CSV …")
-    logger.info("Waiting for Scaphandre...")
+    say(f"{name} | stopping {args.meter} + appending CSV …")
+    logger.info("Waiting for %s...", args.meter)
     time.sleep(5)
     meter.stop()
-    if psys is not None:
-        psys.stop()
+    for m in side:
+        m.stop_run()
     energy_id = deploy.energy_id()
     energy = meter.energy(name, energy_id, start_time, end_time)
     phases, output_json = meter.finish(name, energy_id, start_time, end_time, energy, idle, args.warmup_s)
@@ -422,21 +446,11 @@ def measure(args, workload):
         "Raw Log": csv_columns.raw_log_field(output_json),
         "Server Processes": server_box.describe(box_processes),
     }
-    if psys is not None:
-        server_s = (cpu_end - cpu_start) / 1e6 if cpu_start is not None and cpu_end is not None else None
-        p = psys.window(start_time, end_time, {"server": server_s})
-        values.update({"Host Energy, psys (J)": round(p["psys_host_energy_j"], 6) if "psys_host_energy_j" in p else "",
-                       "Container Energy, psys (J)": round(p["psys_server_energy_j"], 6)
-                       if p.get("psys_server_energy_j") is not None else "",
-                       "Energy Window Coverage, psys": p["psys_coverage"]})
+    server_s = (cpu_end - cpu_start) / 1e6 if cpu_start is not None and cpu_end is not None else None
+    for m in side:
+        values.update(m.fields(start_time, end_time, {"server": server_s}))
         if os.environ.get("MEASURE_RAW_DATA") == "delete":
-            os.remove(psys.output_file)
-    tc66_log = os.environ.get("MEASURE_TC66_LOG", "")     # one log for the whole measurement (run_benchmarks.sh)
-    if "tc66" in os.environ.get("MEASURE_METERS", "").split() and tc66_log:
-        from plugins.meter import tc66 as tc66_meter
-        t = tc66_meter.Plugin(tc66_log).window(start_time, end_time)
-        values.update({"Host Energy, TC66 (J)": round(t["tc66_host_energy_j"], 6) if "tc66_host_energy_j" in t else "",
-                       "Energy Window Coverage, TC66": t["tc66_coverage"]})
+            m.discard_raw()
     index = workload.index(args)
     load_conditions.judge(watch, values, output_csv, workload.measurement(args), args.server_image, index)
     csv_columns.append(output_csv, workload.columns, values)

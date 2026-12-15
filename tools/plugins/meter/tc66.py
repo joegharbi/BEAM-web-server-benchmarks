@@ -9,6 +9,8 @@ import subprocess
 import sys
 import time
 
+from plugins.meter import SideMeter
+
 HELPER = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "tc66.py")
 
 
@@ -44,7 +46,7 @@ def energy(samples, t0, t1):
     return sum((tb - ta) * (wa + wb) / 2 for (ta, wa), (tb, wb) in zip(edges, edges[1:])), len(inside)
 
 
-class Plugin:
+class Plugin(SideMeter):
     # What `make help` says about it (read from this file, never imported for that)
     about = ("The TC66 USB-C meter between charger and laptop: the power going into the machine, measured outside "
              "it; adds its own columns; no readings from it stop the measurement")
@@ -52,6 +54,9 @@ class Plugin:
              "battery charging off while measuring (done for you)")
     settings = ("TC66_PORT",)
     usage = "METERS=scaphandre tc66"
+    columns = ("Host Energy, TC66 (J)", "Energy Window Coverage, TC66")
+    per_session = True
+    required = True
     name = "tc66"
 
     def __init__(self, log_file, port="/dev/ttyACM0", python=sys.executable):
@@ -79,6 +84,24 @@ class Plugin:
                 self.process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 subprocess.run(["sudo", "pkill", "-f", HELPER], capture_output=True, check=False)
+
+    # -- as a side meter (plugins/meter/__init__.py SideMeter): one helper for the whole measurement
+    @classmethod
+    def for_run(cls, raw_prefix, session_log=""):
+        return cls(session_log) if session_log else None
+
+    def fields(self, t0, t1, cpu_s):
+        t = self.window(t0, t1)
+        return {"Host Energy, TC66 (J)": round(t["tc66_host_energy_j"], 6) if "tc66_host_energy_j" in t else "",
+                "Energy Window Coverage, TC66": t["tc66_coverage"]}
+
+    @classmethod
+    def session_command(cls, log_file, settings, python):
+        return [python, HELPER, log_file, settings.get("TC66_PORT") or "/dev/ttyACM0"]
+
+    @classmethod
+    def session_label(cls, settings):
+        return f"TC66 on {settings.get('TC66_PORT') or '/dev/ttyACM0'}, battery charging off"
 
     def window(self, t0, t1):
         """The laptop's energy over [t0, t1] as the TC66 saw it."""

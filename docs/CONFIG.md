@@ -560,7 +560,7 @@ Unit: connections
 
 Default: `scaphandre psys`
 
-The energy meters of every run (docs/DESIGN_PLUGINS.md 4.3), one plugin each in tools/plugins/meter/. The first is the primary meter: it fills the Container and Host Energy columns. Each other meter adds its own columns at the end of the CSV, so the meters can be compared run by run. What a meter needs and what happens when it fails: make help TOPIC=<meter>.
+The energy meters of every run (docs/DESIGN_PLUGINS.md 4.3), one plugin each in tools/plugins/meter/. The first is the primary meter: it fills the Container and Host Energy columns. Each other meter adds its own columns at the end of the CSV, so the meters can be compared run by run. What a meter needs and what happens when it fails: make help <meter>.
 
 | Option | Meaning |
 |---|---|

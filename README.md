@@ -42,10 +42,10 @@ make run CONFIG=campaigns/paper/static.config               # a whole campaign (
 make graph                                                  # the graph window
 ```
 
-`make help` lists the main commands. `make help TOPIC=<topic>` explains one subject with its steps, plugins,
+`make help` lists the main commands. `make help <topic>` explains one subject with its steps, plugins,
 settings and examples: `start`, `measure`, `load`, `meters`, `ssh` (a second machine), `deploy`, `machine`,
-`pieces`, `running`, `results`. It also explains one setting (`make help TOPIC=METERS`) or one plugin
-(`make help TOPIC=oha`). `make profiles` lists the machine profiles and the ready-made pieces of settings.
+`pieces`, `running`, `results`. It also explains one setting (`make help METERS`) or one plugin
+(`make help oha`). `make profiles` lists the machine profiles and the ready-made pieces of settings.
 
 The text of the plugins comes from their own files: every plugin (`tools/plugins/<kind>/<name>.py`) states what
 it is, what it needs, the settings it reads and how to choose it (see `tools/plugins/__init__.py`), so a new

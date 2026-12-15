@@ -25,16 +25,22 @@ import pkgutil
 from dataclasses import dataclass, field
 
 
-# Meters that run next to the primary one (METERS=scaphandre psys tc66): they add their own columns and are not
-# chosen as the core's --meter
-NOT_IN_CORE = {"meter": {"psys", "tc66"}}
-
-
 def names(kind):
-    """The plugins of one kind (deploy, workload, meter), by file name."""
+    """The plugins of one kind (deploy, workload, meter), by file name; for meter only the primary ones (--meter)."""
     folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), kind)
-    return sorted(m.name for m in pkgutil.iter_modules([folder])
-                  if not m.name.startswith("_") and m.name not in NOT_IN_CORE.get(kind, ()))
+    found = sorted(m.name for m in pkgutil.iter_modules([folder]) if not m.name.startswith("_"))
+    if kind == "meter":
+        primary = {c.key for c in catalog("meter") if c.primary}
+        found = [n for n in found if n in primary]
+    return found
+
+
+def side_meter(name):
+    """The Plugin class of a side meter (METERS after the first name): plugins/meter/<name>.py."""
+    cards = {c.key: c for c in catalog("meter")}
+    if name not in cards or cards[name].primary:
+        raise ValueError(f"no side meter '{name}' (available: {', '.join(k for k, c in cards.items() if not c.primary)})")
+    return importlib.import_module(f"plugins.meter.{name}").Plugin
 
 
 def load(kind, name):
@@ -53,7 +59,8 @@ KINDS = {
     "deploy": ("Deploy", "where the server runs", "DEPLOY"),
     "workload": ("Workloads", "what load the server gets", "MEASURE"),
 }
-CARD_FIELDS = ("about", "needs", "settings", "usage", "selectable", "primary", "name")
+CARD_FIELDS = ("about", "needs", "settings", "usage", "selectable", "primary", "name", "columns", "per_session",
+               "required")
 
 
 @dataclass
@@ -66,6 +73,9 @@ class Card:
     usage: str = ""
     selectable: bool = True
     primary: bool = False
+    columns: tuple = ()          # side meters: their CSV columns
+    per_session: bool = False    # side meters: one recorder for the whole measurement
+    required: bool = False       # side meters: no readings stop the measurement
     details: str = ""            # the file's own description (its module docstring)
     problems: list = field(default_factory=list)
 
@@ -110,6 +120,9 @@ def catalog(kind):
             setattr(card, f, tuple(facts.get(f, ())))
         card.selectable = bool(facts.get("selectable", True))
         card.primary = bool(facts.get("primary", False))
+        card.columns = tuple(facts.get("columns", ()))
+        card.per_session = bool(facts.get("per_session", False))
+        card.required = bool(facts.get("required", False))
         card.details = doc
         if not card.about:
             card.problems.append("no `about` line (see tools/plugins/__init__.py)")

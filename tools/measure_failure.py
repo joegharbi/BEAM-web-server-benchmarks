@@ -58,7 +58,7 @@ def fail(reason):
 def _terminated(signum, frame):
     """SIGTERM (a shutdown, `timeout`, `kill`): remove the container and stop Scaphandre, then exit at
     once. Waiting for the load to finish could take minutes, and without this both stay behind."""
-    logger.error("Terminated (signal %s); removing the container and stopping Scaphandre", signum)
+    logger.error("Terminated (signal %s); removing the container and stopping the meters", signum)
     _cleanup()
     os._exit(128 + signum)
 
@@ -73,7 +73,7 @@ def run(main):
     except KeyboardInterrupt:
         # Ctrl-C: clean up and exit at once. Raising would make Python wait for the threads still
         # running (the load's workers, the CPU statistics collector), which can hang for minutes.
-        logger.error("Interrupted; removing the container and stopping Scaphandre")
+        logger.error("Interrupted; removing the container and stopping the meters")
         _cleanup()
         os._exit(130)
     except Exception as e:  # noqa: BLE001 - every error must end as a recorded failure

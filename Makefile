@@ -14,6 +14,18 @@ SET_ARG = $(if $(USE),--set 'USE=$(USE)',) $(if $(SET),--set '$(SET)',)
 # The project's Python (srv) when it exists: the terminal view uses its rich library (plain text without it)
 PY = $(if $(wildcard $(VENV_NAME)/bin/python3),$(VENV_NAME)/bin/python3,python3)
 
+# make help <topic> (make help ssh, make help METERS, make help oha): the words after help are the topic. Then
+# help is the only rule here, so a topic named like a command (run, test, results) is never run as one.
+# make help TOPIC=<topic> works as well.
+HELP_WORDS := $(if $(filter help,$(firstword $(MAKECMDGOALS))),$(filter-out help,$(MAKECMDGOALS)))
+ifneq ($(HELP_WORDS),)
+.PHONY: help $(HELP_WORDS)
+help:
+	@$(PY) tools/ui.py topic "$(HELP_WORDS)"
+$(HELP_WORDS):
+	@:
+else
+
 .PHONY: profiles show watch help help-all install clean-build clean-repo clean-results clean-benchmarks clean-env clean-nuclear build run setup graph validate check-health build-test-run run-single run-single-super-quick clean-all clean-build-run clean-all-build-run test tidy index
 
 # --- Colors ---
@@ -321,7 +333,7 @@ NC=\033[0m
 
 # Removed: concise-help
 
-help:  ## The main commands; make help TOPIC=<topic> explains one topic, setting or plugin (TOPIC=ssh, METERS, oha)
+help:  ## The main commands; make help <topic> explains one topic, setting or plugin (make help ssh, METERS, oha)
 ifneq ($(strip $(TOPIC)),)
 	@$(PY) tools/ui.py topic "$(TOPIC)"
 else
@@ -349,9 +361,9 @@ else
 	@printf "  %-36s %s\n" "make test" "build, then check every server answers"
 	@printf "  %-36s %s\n" "make tidy" "free disk space (asks first)"
 	@printf "\n${CYAN}More help${NC}\n"
-	@printf "  %-36s %s\n" "make help TOPIC=<topic>" "start measure load meters ssh deploy"
+	@printf "  %-36s %s\n" "make help <topic>" "start measure load meters ssh deploy"
 	@printf "  %-36s %s\n" "" "machine pieces running results"
-	@printf "  %-36s %s\n" "make help TOPIC=METERS" "one setting; TOPIC=oha: one plugin"
+	@printf "  %-36s %s\n" "make help METERS" "one setting; make help oha: one plugin"
 	@printf "  %-36s %s\n" "make help-all" "every command"
 endif
 
@@ -363,3 +375,5 @@ init:  ## One-step setup: venv, install, build, validate
 	@$(MAKE) build
 	@$(MAKE) validate
 	@printf "${GREEN}[INFO] All setup complete! Your environment is ready to run benchmarks.${NC}\n"
+
+endif  # the end of the commands (make help <topic> above has only help)

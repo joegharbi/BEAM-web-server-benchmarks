@@ -134,6 +134,15 @@ Every meter delivers the same thing: a list of (time, power or energy counter) w
 Several meters can run in the same run. Each result line then has one energy column per meter, which is exactly what
 the meter comparison needs. The meter-overhead experiment becomes a standard check for any meter.
 
+How the core sees meters (built with 6g; `tools/plugins/meter/__init__.py`):
+- **Primary meter** (the first name in METERS, a `Meter`): fills the Container and Host Energy columns.
+- **Side meters** (the other names, each a `SideMeter`): each brings its own CSV columns (`columns` in its card), and
+  `fields(t0, t1, cpu)` gives their values for one run's window. A side meter records either per run (it starts and
+  stops with the run, like psys) or per session (one recorder for the whole measurement, started by
+  run_benchmarks.sh with `session_command`, like the TC66). `required` says whether a meter that gives no readings
+  stops the measurement (TC66) or only leaves its columns empty (psys).
+- measure_core.py and run_benchmarks.sh name no meter: a new meter is one file in tools/plugins/meter/.
+
 ### 4.4 Three additions to the measurement (agreed 13 Dec 2026)
 
 Taken from a comparison with general benchmarking practice. Small, and they make the numbers easier to defend.
@@ -218,7 +227,7 @@ Raw logs stay local (they describe the machine); only trimmed data is published.
 | 6d | The ssh client in campaigns: CLIENT, SSH_KEY, SERVER_HOST, LINK; network check, tools copied and checked once (network.json); Load Client and Link columns; the energy window is the tool's own start and end (client clock moved onto ours), without SSH's start and copying back (about 0.4 s). | the 6c oha check from the pretend client machine | done (2026-12-14_204912) |
 | 6e | Profiles: ready-made pieces of settings (configs/profiles/) stacked with USE="..."; file and SET win; `make profiles`, `make show`; `make run USE=... SET=...` needs no config file. | reference.config rebuilt from pieces gives the same settings; every old campaign file unchanged | done (tests) |
 | 6f | The paper's static campaign again on the new code: all 50 servers and variants, 5k and 80k requests, 2 repeats, Scaphandre only (`campaigns/paper/static.config` with SET); `tools/compare_campaigns.py` against 2026-10-08_231638. | most server and level pairs the same (inside October's range or within 5 %), every different one explained | done (2026-12-14_223809: requests/s 100/100, laptop 92/100, server 75/100 the same; the rest = busy-wait servers in two states, plus a small shift of a few percent on every server, Java too. Running the October code again on the same machine gave values close to today's code, so the code is not the likely cause. The run conditions of that night (battery charging switched off, the TC66 in the charging cable, a long night run) may have affected the values a little, but this is not certain; absolute values are estimates and vary between runs; busy-wait on/off ratio 6.2x then, 5.7x now) |
-| 6g | Terminal and help: tools/ui.py (start box, one row per measurement under a live footer, end table; `make watch`, `make status`); `make help TOPIC=<topic, setting or plugin>` built from each plugin's own card (about, needs, settings, usage in its class) and the settings' help; config checks (METERS, LOAD_TOOL, DEPLOY) read the plugin catalog, so a new plugin is one file; pieces by kind in configs/pieces/<kind>/ (load/fixed-rates, load/fixed-requests, size/smoke). | tests; runs in a pseudo-terminal at 64 and 100 columns | done (branch terminal-ui) |
+| 6g | Terminal and help: tools/ui.py (start box, one row per measurement under a live footer, end table; `make watch`, `make status`); `make help <topic, setting or plugin>` built from each plugin's own card (about, needs, settings, usage in its class) and the settings' help; config checks (METERS, LOAD_TOOL, DEPLOY) read the plugin catalog, so a new plugin is one file; pieces by kind in configs/pieces/<kind>/ (load/fixed-rates, load/fixed-requests, size/smoke). | tests; runs in a pseudo-terminal at 64 and 100 columns | done (branch terminal-ui) |
 
 Steps 1 to 5d need only the laptop. Each step is agreed before it starts.
 

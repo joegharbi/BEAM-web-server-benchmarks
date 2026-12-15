@@ -16,6 +16,10 @@ old files are never rewritten.
 """
 import csv
 import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import plugins  # noqa: E402  (the side meters' columns)
 
 RUN = ["Container Name", "Variant", "Deploy", "Repeat", "Session", "Measured At (UTC)"]
 HTTP_WORKLOAD = ["Type", "Total Requests", "HTTP Max Workers", "HTTP Connection Mode"]
@@ -35,9 +39,9 @@ CONTAINER = ["Container CPU Limit", "Container Energy (J)", "Container Energy, C
 HOST = ["Host CPUs", "Host Energy (J)", "Host Avg Power (W)", "Host CPU Temp Start (C)", "Host CPU Temp End (C)",
         "Host Throttled (ms)", "Host CPU Speed Limit Min (MHz)", "Host CPU Avg Speed (MHz)"]
 IDLE = ["Idle Time (s)", "Container Idle Energy (J)", "Container Idle Avg Power (W)", "Host Idle Avg Power (W)"]
-# Other meters next to Scaphandre (METERS), one block at the end so that the columns above never move
-OTHER_METERS = ["Host Energy, psys (J)", "Container Energy, psys (J)", "Energy Window Coverage, psys",
-                "Host Energy, TC66 (J)", "Energy Window Coverage, TC66"]
+# Side meters next to the primary one (METERS), one block at the end so that the columns above never move: the
+# columns each side meter declares (tools/plugins/meter/<name>.py `columns`), meters in name order
+OTHER_METERS = [col for card in plugins.catalog("meter") if not card.primary for col in card.columns]
 # What sent the HTTP load (LOAD_TOOL, step 6c), at the very end: python = the framework's own client
 LOAD_TOOL = ["Load Tool", "Target Rate (req/s)", "Latency Corrected", "Latency p50 (ms)", "Latency p95 (ms)",
              "Latency p99 (ms)", "Tool CPU (s)", "Load Client", "Link"]

@@ -60,7 +60,7 @@ HTTP_RATES=1000 5000 10000
 HTTP_SECONDS=60
 # a load tool's connections
 HTTP_CONNECTIONS=100
-# energy meters of every run, Scaphandre first: scaphandre [psys] [tc66]
+# energy meters of every run, a primary one first: scaphandre [psys] [tc66]
 METERS=scaphandre psys
 # serial port of the TC66 meter (METERS with tc66)
 TC66_PORT=/dev/ttyACM0

@@ -1978,43 +1978,64 @@ bench_ask_stop() {
     print_status "INFO" "Going on (the running measurement was not disturbed)"
 }
 
-# The TC66 meter (METERS with tc66): one helper for the whole measurement, a log of its own per session (a resumed
-# measurement gets a second one); every run cuts its window out of it (tools/measure_core.py). Battery charging is
-# off while it runs. Stopped before the machine settings are restored.
-bench_start_tc66() {
-    case " ${CFG_METERS:-} " in *" tc66 "*) ;; *) return 0 ;; esac
-    BENCH_TC66_LOG="$RESULTS_DIR/tc66_$(date +%Y%m%d_%H%M%S).txt"
-    ( trap '' INT; exec sudo -n "$PYTHON_PATH" ./tools/tc66.py "$BENCH_TC66_LOG" "$CFG_TC66_PORT" ) \
-        </dev/null >/dev/null 2>"$RESULTS_DIR/.tc66.err" &
-    BENCH_TC66_PID=$!
-    local i n=0
-    for i in $(seq 100); do                      # the first readings, at most 10 s
-        sleep 0.1
-        if ! kill -0 "$BENCH_TC66_PID" 2>/dev/null; then break; fi
-        n=$(grep -vc '^#' "$BENCH_TC66_LOG" 2>/dev/null) || true   # no file yet: 0
-        [ "${n:-0}" -ge 2 ] && break
-    done
-    n=$(grep -vc '^#' "$BENCH_TC66_LOG" 2>/dev/null) || true
-    if [ "${n:-0}" -lt 2 ]; then
-        print_status "ERROR" "The TC66 on $CFG_TC66_PORT gave no readings: $(tail -1 "$RESULTS_DIR/.tc66.err" 2>/dev/null)"
-        bench_stop_tc66
-        exit 1
-    fi
-    rm -f "$RESULTS_DIR/.tc66.err"
-    export MEASURE_TC66_LOG="$BENCH_TC66_LOG"
-    print_status "INFO" "TC66 on $CFG_TC66_PORT: a reading every 0.5 s into $(basename "$BENCH_TC66_LOG"), battery charging off"
+# Side meters that record for the whole session (plugins/meter/<name>.py with per_session = True, e.g. tc66):
+# one recorder each, run as root, with a log of its own per session (a resumed measurement gets a second one);
+# every run cuts its window out of it (tools/measure_core.py, MEASURE_METER_LOGS). A recorder that gives no
+# readings stops the measurement. Stopped before the machine settings are restored.
+BENCH_SESSION_PIDS=()
+BENCH_SESSION_LOGS=()
+
+bench_start_session_meters() {
+    local rows line name label base log pid i n err
+    local -a cmd
+    rows=$(for v in $(compgen -v CFG_); do export "$v"; done
+           "$PYTHON_PATH" ./tools/meters.py session ${CFG_METERS:-}) || {
+        print_status "ERROR" "Could not read the meters' plugins (tools/meters.py)"; exit 1; }
+    local logs=""
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        IFS=$'\t' read -r -a cmd <<<"$line"
+        name=${cmd[0]}; label=${cmd[1]}; cmd=("${cmd[@]:2}")
+        base="$RESULTS_DIR/${name}_$(date +%Y%m%d_%H%M%S)"
+        log="$base.txt"; i=2
+        while [ -e "$log" ]; do log="${base}_$i.txt"; i=$((i + 1)); done   # never an older log: its readings would hide a dead recorder
+        err="$RESULTS_DIR/.$name.err"
+        for i in "${!cmd[@]}"; do [ "${cmd[$i]}" = "{log}" ] && cmd[$i]=$log; done
+        ( trap '' INT; exec sudo -n "${cmd[@]}" ) </dev/null >/dev/null 2>"$err" &
+        pid=$!
+        BENCH_SESSION_PIDS+=("$pid"); BENCH_SESSION_LOGS+=("$log")
+        n=0
+        for i in $(seq 100); do                  # the first readings, at most 10 s
+            sleep 0.1
+            kill -0 "$pid" 2>/dev/null || break
+            n=$(grep -vc '^#' "$log" 2>/dev/null) || true   # no file yet: 0
+            [ "${n:-0}" -ge 2 ] && break
+        done
+        n=$(grep -vc '^#' "$log" 2>/dev/null) || true
+        if [ "${n:-0}" -lt 2 ]; then
+            print_status "ERROR" "No readings from the $name meter ($label): $(tail -1 "$err" 2>/dev/null)"
+            bench_stop_session_meters
+            exit 1
+        fi
+        rm -f "$err"
+        logs="${logs:+$logs;}$name=$log"
+        print_status "INFO" "$label: recording into $(basename "$log")"
+    done <<<"$rows"
+    [ -z "$logs" ] || export MEASURE_METER_LOGS="$logs"
 }
 
-bench_stop_tc66() {
-    [ -n "${BENCH_TC66_PID:-}" ] || return 0
-    kill "$BENCH_TC66_PID" 2>/dev/null || true   # sudo passes it on; the helper sets battery charging back
-    local i
-    for i in $(seq 100); do
-        kill -0 "$BENCH_TC66_PID" 2>/dev/null || break
-        sleep 0.1
+bench_stop_session_meters() {
+    local k pid i
+    for k in "${!BENCH_SESSION_PIDS[@]}"; do
+        pid=${BENCH_SESSION_PIDS[$k]}
+        kill "$pid" 2>/dev/null || true          # sudo passes it on; the recorder cleans up (tc66: charging back on)
+        for i in $(seq 100); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        kill -0 "$pid" 2>/dev/null && sudo -n pkill -f -- "${BENCH_SESSION_LOGS[$k]}" 2>/dev/null
     done
-    kill -0 "$BENCH_TC66_PID" 2>/dev/null && sudo -n pkill -f "tools/tc66.py $BENCH_TC66_LOG" 2>/dev/null
-    BENCH_TC66_PID=""
+    BENCH_SESSION_PIDS=(); BENCH_SESSION_LOGS=()
 }
 
 bench_restore_environment() {
@@ -2122,7 +2143,7 @@ bench_on_exit() {
     trap '' PIPE
     bench_ui_stop
     rm -f "$RESULTS_DIR/.running"
-    bench_stop_tc66
+    bench_stop_session_meters
     bench_restore_environment
     bench_unblock_sleep
     "$PYTHON_PATH" ./tools/results_index.py index "$RESULTS_PARENT_DIR" --quiet 2>/dev/null || true
@@ -2228,7 +2249,7 @@ main() {
         print_status DETAIL "Free disk space: $(bench_free_gb) GB (raw data kept: ~45 KB per second of measuring; RAW_DATA=$CFG_RAW_DATA)"
     fi
     bench_apply_environment
-    bench_start_tc66                              # before the settle wait: the laptop settles with charging off
+    bench_start_session_meters                    # before the settle wait: the laptop settles as it is measured (tc66: charging off)
     bench_prepare_client                          # after the machine settings: the network as it is measured
     if [ -n "${CONFIG_FILE:-}" ]; then
         if [ "$CFG_SETTLE_SECONDS" -gt 0 ]; then
