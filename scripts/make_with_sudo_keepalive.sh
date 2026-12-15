@@ -20,8 +20,8 @@ if ! command -v sudo >/dev/null 2>&1; then
     exit $?
 fi
 
-echo "[INFO] Requesting sudo authentication once for this make flow..."
-sudo -v
+# Asks only when sudo has no fresh password; the prompt says why it is needed
+sudo -v -p "· The measurement changes machine settings and reads the energy counters as root. Password for %p: "
 
 SUDO_KEEPALIVE_PID=""
 cleanup() {

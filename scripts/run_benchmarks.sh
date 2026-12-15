@@ -5,6 +5,87 @@
 set -e
 ORIGINAL_ARGS="$*"   # recorded in metadata.json before option parsing consumes them
 
+# ---- Two outputs: the terminal and the log ----
+# File descriptor 3 is the terminal. Once the log file exists, stdout and stderr of everything go to the log
+# only (every detail), and the terminal gets the view: a box at the start (tools/ui.py header), one line per
+# step (print_status), one row per finished measurement with a footer (tools/ui.py live), a table at the end.
+exec 3>&1
+BENCH_LOG_ON=0        # 1 once stdout is the log file
+BENCH_UI_PID=""       # the live view while it runs; lines for the terminal then go through its events file
+BENCH_UI_EVENTS=""
+BENCH_SAID_FAIL=0     # an error was shown: no need to show the end of the log as well
+UI_COLOR=0
+{ [ -t 3 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ]; } 2>/dev/null && UI_COLOR=1
+UI_TTY=0
+{ [ -t 3 ]; } 2>/dev/null && UI_TTY=1
+UI_UNICODE=0
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8*|*utf8*|*UTF8*|*utf-8*) UI_UNICODE=1 ;; esac
+
+# One line for the terminal: a symbol by its meaning, then the text (no colour on a log, a pipe, NO_COLOR)
+ui_line() {
+    local kind=$1 text=$2 sym col=""
+    case $kind in
+        ok)   sym="✓"; [ "$UI_UNICODE" = 1 ] || sym="+"; col='\033[32m' ;;
+        warn) sym="!"; col='\033[33m' ;;
+        fail) sym="✗"; [ "$UI_UNICODE" = 1 ] || sym="x"; col='\033[31m' ;;
+        step) sym="▸"; [ "$UI_UNICODE" = 1 ] || sym=">"; col='\033[1m' ;;
+        ask)  sym="?"; col='\033[1;35m' ;;
+        *)    sym="·"; [ "$UI_UNICODE" = 1 ] || sym="-"; col='\033[36m' ;;
+    esac
+    # On a terminal, a long line wraps under its own text (two spaces in), not back to the first column
+    local w=0
+    [ "$UI_TTY" = 1 ] && w=$(stty size <&3 2>/dev/null) && w=${w#* }
+    case $w in ''|*[!0-9]*) w=0 ;; esac
+    if [ "$w" -ge 30 ] && [ "${#text}" -gt $((w - 2)) ]; then
+        text=$(printf '%s\n' "$text" | fold -s -w $((w - 2)) 2>/dev/null | sed '1!s/^/  /') || true
+    fi
+    if [ "$UI_COLOR" = 1 ]; then
+        case $kind in
+            fail) printf "${col}%s %s\033[0m\n" "$sym" "$text" ;;
+            step) printf "\n${col}%s %s\033[0m\n" "$sym" "$text" ;;
+            *)    printf "${col}%s\033[0m %s\n" "$sym" "$text" ;;
+        esac
+    else
+        [ "$kind" = step ] && printf '\n'
+        printf '%s %s\n' "$sym" "$text"
+    fi
+}
+
+# print_status KIND TEXT: INFO | OK | SUCCESS | STEP | WARNING | ERROR on the terminal (and in the log);
+# DETAIL in the log only. Never fails: a closed terminal must not stop a measurement.
+print_status() {
+    local kind
+    case $1 in
+        SUCCESS|OK) kind=ok ;; WARNING) kind=warn ;; ERROR) kind=fail ;; STEP) kind=step ;;
+        DETAIL) kind=detail ;; *) kind=info ;;
+    esac
+    [ "$kind" = fail ] && BENCH_SAID_FAIL=1
+    [ "$BENCH_LOG_ON" = 1 ] && printf '[%s] %s\n' "$1" "$2"
+    [ "$kind" = detail ] && return 0
+    if [ -n "$BENCH_UI_PID" ] && printf '%s\t%s\n' "$kind" "${2//$'\n'/ }" 2>/dev/null >> "$BENCH_UI_EVENTS"; then
+        return 0
+    fi
+    ui_line "$kind" "$2" 2>/dev/null >&3 || true
+}
+
+# Several lines (a list of problems) as one message each
+print_lines() {
+    local kind=$1 line
+    while IFS= read -r line; do
+        [ -n "$line" ] && print_status "$kind" "$line"
+    done
+    return 0
+}
+
+# Ctrl-C goes to every program in the terminal's foreground, so a plain `sleep` between measurements
+# would die with it and `set -e` would end the run even when the answer is "go on". A sleep started in
+# the background does not get Ctrl-C (bash ignores it there); waiting for it can be cut short by the
+# Ctrl-C question, and the rest of the second is then simply skipped.
+sleep() {
+    command sleep "$@" &
+    wait $! 2>/dev/null || true
+}
+
 ulimit -n 100000
 # Prefer venv; fall back to system python3 if venv missing or not executable
 # Use script location for repo root so paths work when repo path contains spaces or script is run from another dir
@@ -24,7 +105,7 @@ if [[ "$BENCHMARKS_DIR" != /* ]]; then
     BENCHMARKS_DIR="$REPO_ROOT/$BENCHMARKS_DIR"
 fi
 if [ ! -d "$BENCHMARKS_DIR" ]; then
-    echo "[ERROR] Benchmarks directory not found: $BENCHMARKS_DIR"
+    print_status ERROR "Benchmarks directory not found: $BENCHMARKS_DIR"
     echo "Set BENCHMARKS_DIR to a valid path (default: ./benchmarks)."
     exit 1
 fi
@@ -103,7 +184,7 @@ case "${HTTP_MAX_WORKERS_RAW,,}" in
         ;;
 esac
 if [ -n "$HTTP_MAX_WORKERS" ] && ! [[ "$HTTP_MAX_WORKERS" =~ ^[1-9][0-9]*$ ]]; then
-    echo "[ERROR] HTTP_MAX_WORKERS must be a positive integer or 'system'. Got: $HTTP_MAX_WORKERS_RAW"
+    print_status ERROR "HTTP_MAX_WORKERS must be a positive integer or 'system'. Got: $HTTP_MAX_WORKERS_RAW"
     exit 1
 fi
 # HTTP measurements: 1 = one-line measure_docker output (default); 0 = full logs.
@@ -177,20 +258,8 @@ BENCH_PLAN_DYNAMIC=()
 BENCH_PLAN_WEBSOCKET=()
 BENCH_PLAN_ECHO=()
 
-print_status() {
-    local status=$1
-    local message=$2
-    case $status in
-        "INFO") printf "${BLUE}[INFO]${NC} %s\n" "$message" ;;
-        "SUCCESS") printf "${GREEN}[SUCCESS]${NC} %s\n" "$message" ;;
-        "WARNING") printf "${YELLOW}[WARNING]${NC} %s\n" "$message" ;;
-        "ERROR") printf "${RED}[ERROR]${NC} %s\n" "$message" ;;
-    esac
-}
-
 print_section() {
-    local title=$1
-    printf "\n${BLUE}=== %s ===${NC}\n" "$title"
+    print_status DETAIL "=== $1 ==="
 }
 
 # A load tool (LOAD_TOOL other than python, step 6c): its levels are rates (HTTP_RATES), also in quick runs
@@ -271,26 +340,12 @@ bench_eta_human() {
 print_bench_progress() {
     local detail=$1
     BENCH_STEP=$((BENCH_STEP + 1))
-    if [ -n "${CONFIG_FILE:-}" ]; then
-        # The panel (tools/progress.py) shows it before the measurement starts
-        BENCH_NOW_DESC="${detail//|/·} · server ${BENCH_CIDX:-?} of ${BENCH_CTOTAL:-?} in this repeat"
-        return 0
-    fi
-    local step=$BENCH_STEP
-    local total=$BENCH_TOTAL_STEPS
-    local pct=0
-    local rem=0
-    local eta="—"
-    if [ "$total" -gt 0 ]; then
-        pct=$(( 100 * step / total ))
-        rem=$(( total - step ))
-        eta=$(bench_eta_human "$step" "$total")
-    fi
-    printf "${CYAN}[PROGRESS]${NC} %d/%d (%d%%) | elapsed %s | ETA %s | remaining %d | %s | %s\n" \
-        "$step" "$total" "$pct" "$(bench_elapsed_human)" "$eta" "$rem" "${BENCH_PHASE:-?}" "$detail"
+    # The live view (tools/ui.py) shows it; the log keeps a line
+    BENCH_NOW_DESC="${detail//|/·}"
+    printf '[PROGRESS] %s/%s · %s · %s\n' "$BENCH_STEP" "$BENCH_TOTAL_STEPS" "${BENCH_PHASE:-?}" "$BENCH_NOW_DESC"
 }
 
-# Call once at start of main(): sets timers, step counter, total steps, prints plan + grep hints.
+# Call once at start of main(): sets timers, step counter, total steps (shown by tools/ui.py header).
 bench_init_run_plan() {
     BENCH_RUN_T0=$(date +%s)
     BENCH_STEP=0
@@ -385,34 +440,6 @@ bench_init_run_plan() {
         esac
     fi
 
-    printf "\n${BLUE}──────────────── Run plan ─────────────────${NC}\n"
-    print_status "INFO" "Log file (full output): $LOG_FILE"
-    print_status "INFO" "Results directory: $RESULTS_DIR"
-    printf "${BLUE}[INFO]${NC} Total measurement steps (each step = one HTTP, WebSocket or echo measurement): ${GREEN}%s${NC}\n" "$BENCH_TOTAL_STEPS"
-    if [[ $RUN_ALL -eq 1 ]]; then
-        sa=("${BENCH_PLAN_STATIC[@]}")
-        da=("${BENCH_PLAN_DYNAMIC[@]}")
-        wa=("${BENCH_PLAN_WEBSOCKET[@]}")
-        ns=${#sa[@]}
-        nd=${#da[@]}
-        nw=${#wa[@]}
-        printf "${BLUE}[INFO]${NC}   · Static HTTP:     %s containers × %s levels = %s\n" "$ns" "$H" "$((ns * H))"
-        printf "${BLUE}[INFO]${NC}   · Dynamic HTTP:    %s containers × %s levels = %s\n" "$nd" "$H" "$((nd * H))"
-        printf "${BLUE}[INFO]${NC}   · WebSocket grid:  %s × %s (burst+stream invocations) = %s\n" "$nw" "$bs" "$((nw * bs))"
-        printf "${BLUE}[INFO]${NC}   · WS concurrency:  %s × %s = %s\n" "$nw" "$c" "$((nw * c))"
-        printf "${BLUE}[INFO]${NC}   · WS payload:      %s × %s = %s\n" "$nw" "$p" "$((nw * p))"
-        ne=${#BENCH_PLAN_ECHO[@]}
-        printf "${BLUE}[INFO]${NC}   · Echo:            %s × %s (connect+burst+stream) = %s\n" "$ne" "$e" "$((ne * e))"
-        if [[ $QUICK_BENCH -eq 1 ]] || [[ $SUPER_QUICK_BENCH -eq 1 ]]; then
-            print_status "INFO" "Note: --quick / --super-quick only reduce HTTP request levels; WebSocket burst/stream grid uses full matrix unless --super-quick (then 1 burst + 1 stream per server)."
-        fi
-    fi
-    if [ "${BENCH_MEASURE_QUIET:-1}" != "0" ]; then
-        print_status "INFO" "Measurement output is compact (BENCH_MEASURE_QUIET=1): magenta [MEASURE] lines + load heartbeats every ${MEASURE_HEARTBEAT_SEC:-60}s for HTTP+WebSocket. BENCH_MEASURE_QUIET=0 or MEASURE_HEARTBEAT_SEC=3600 to reduce noise."
-    fi
-    printf "${BLUE}[INFO]${NC} While running: ${CYAN}tail -f %s${NC}\n" "$LOG_FILE"
-    printf "${BLUE}[INFO]${NC} Milestones only: ${CYAN}grep -F '[PROGRESS]' %s${NC}\n" "$LOG_FILE"
-    printf "${BLUE}────────────────────────────────────────────${NC}\n\n"
 }
 
 SUDO_KEEPALIVE_PID=""
@@ -431,7 +458,7 @@ start_sudo_keepalive() {
         return
     fi
 
-    print_status "INFO" "Requesting sudo authentication once for long benchmark run..."
+    print_status DETAIL "Requesting sudo authentication once for long benchmark run..."
     if ! sudo -v; then
         print_status "ERROR" "Unable to authenticate sudo. Aborting."
         exit 1
@@ -443,8 +470,7 @@ start_sudo_keepalive() {
             sleep 60
         done
     ) &
-    SUDO_KEEPALIVE_PID=$!
-    trap cleanup_sudo_keepalive EXIT INT TERM
+    SUDO_KEEPALIVE_PID=$!                           # stopped by bench_on_exit
 }
 
 # Find container dir by image name (benchmarks/type/language/framework/container-name)
@@ -511,7 +537,7 @@ if [ -n "$RESUME_DIR" ]; then
     RESUME_DIR="${RESUME_DIR%/}"
     eval "$("$PYTHON_PATH" "$REPO_ROOT/tools/run_metadata.py" resume-info "$RESUME_DIR")"
     if [ -n "$RESUME_PROBLEMS" ]; then
-        echo "[ERROR] Cannot resume $RESUME_DIR: $RESUME_PROBLEMS"
+        print_status ERROR "Cannot resume $RESUME_DIR: $RESUME_PROBLEMS"
         exit 1
     fi
     # Raw logs of a measurement that was cut off have no window file: keep them apart, never mix them in
@@ -537,16 +563,16 @@ if [ -n "$REPRODUCE_DIR" ]; then
     REPRODUCE_DIR="${REPRODUCE_DIR%/}"
     eval "$("$PYTHON_PATH" "$REPO_ROOT/tools/run_metadata.py" reproduce-info "$REPRODUCE_DIR")"
     if [ -n "$REPRODUCE_PROBLEMS" ]; then
-        echo "[ERROR] Cannot reproduce $REPRODUCE_DIR: $REPRODUCE_PROBLEMS"
+        print_status ERROR "Cannot reproduce $REPRODUCE_DIR: $REPRODUCE_PROBLEMS"
         exit 1
     fi
-    echo "[INFO] Reproducing $REPRODUCE_DIR in a new folder, with the settings and arguments it used"
-    echo "[INFO] The original was made with the config: ${REPRODUCE_CONFIG:-unknown} (every value is in its bench.config.resolved)"
+    print_status INFO "Reproducing $REPRODUCE_DIR in a new folder, with the settings and arguments it used"
+    print_status INFO "The original was made with the config: ${REPRODUCE_CONFIG:-unknown} (every value is in its bench.config.resolved)"
     if [ -n "$REPRODUCE_DIFFERENCES" ]; then
-        echo "[INFO] Different from the original (recorded in metadata.json):"
+        print_status INFO "Different from the original (recorded in metadata.json):"
         echo "$REPRODUCE_DIFFERENCES"
     else
-        echo "[INFO] Same software, machine and images as the original"
+        print_status INFO "Same software, machine and images as the original"
     fi
     ORIGINAL_ARGS="$*"
 fi
@@ -568,38 +594,40 @@ if [ -z "$RESUME_DIR" ] && [ -z "$REPRODUCE_DIR" ] && [ -n "$_cfg" ] && [ -f "$_
         _default=c
         if [ "$_resumable" = "no" ]; then
             _default=n
-            echo "[INFO] An unfinished measurement of this config exists: $_folder ($_done of $_total done), but it" \
-                 "cannot be continued: the framework, machine or images changed since it started (details: make resume RESUME=$_folder)."
+            print_status INFO "An unfinished measurement of this config exists: $_folder ($_done of $_total done), but it cannot be continued: the framework, machine or images changed since it started (details: make resume RESUME=$_folder)."
             case "$_answer" in [cC]*) _answer=n ;; esac                     # continuing would only be refused
         fi
         if [ -z "$_answer" ]; then
             _tty="${BENCH_TTY:-/dev/tty}"
             if { : < "$_tty"; } 2>/dev/null; then
                 if [ "$_resumable" = "no" ]; then
-                    printf '[QUESTION] n = start from zero (the old one is marked abandoned; its data stays), s = stop;\n           no answer within 30 s = start from zero: ' >&2
+                    ui_line ask "n = start from zero (the old one is marked abandoned; its data stays) · s = stop" >&3
+                    printf '  No answer within 30 s: start from zero. Your choice: ' >&3
                 else
-                    printf '[QUESTION] An unfinished measurement of this config exists: %s (%s of %s done).\n           c = continue it (same folder), n = start from zero (the old one is marked abandoned),\n           s = stop; no answer within 30 s = continue: ' "$_folder" "$_done" "$_total" >&2
+                    ui_line ask "An unfinished measurement of this config exists: $_folder ($_done of $_total done)." >&3
+                    printf '  c = continue it (same folder) · n = start from zero (the old one is marked abandoned) · s = stop\n' >&3
+                    printf '  No answer within 30 s: continue. Your choice: ' >&3
                 fi
                 read -r -t 30 _answer < "$_tty" || true
-                printf '\n' >&2
+                printf '\n' >&3
             fi
         fi
         case "${_answer:-$_default}" in
             [nN]*)
                 "$PYTHON_PATH" "$REPO_ROOT/tools/run_metadata.py" abandon "$_folder" "started again from zero"
-                echo "[INFO] $_folder is marked abandoned (kept on disk; never resumed; graphs and reports skip it). Starting from zero."
+                print_status INFO "$_folder is marked abandoned (kept on disk; never resumed; graphs and reports skip it). Starting from zero."
                 ;;
             [sS]*)
-                echo "[INFO] Stopped. Continue later with: make resume RESUME=$_folder"
+                print_status INFO "Stopped. Continue later with: make resume RESUME=$_folder"
                 exit 0
                 ;;
             *)
-                echo "[INFO] Continuing the unfinished measurement $_folder (make resume)"
+                print_status INFO "Continuing the unfinished measurement $_folder (make resume)"
                 exec bash "$REPO_ROOT/scripts/run_benchmarks.sh" --resume "$_folder"
                 ;;
         esac
     elif [ "$_kind" = "OTHER" ]; then
-        echo "[INFO] An unfinished measurement of another config exists: $_folder (make resume RESUME=$_folder continues it)"
+        print_status INFO "An unfinished measurement of another config exists: $_folder (make resume RESUME=$_folder continues it)"
     fi
 fi
 
@@ -609,9 +637,29 @@ RESULTS_DIR="${RESUME_DIR:-$RESULTS_PARENT_DIR/$TIMESTAMP}"
 mkdir -p "$RESULTS_DIR/static" "$RESULTS_DIR/dynamic" "$RESULTS_DIR/websocket" "$RESULTS_DIR/echo" logs
 
 LOG_FILE="logs/run_${TIMESTAMP}.log"
-echo "Logging to $LOG_FILE"
-# tee ignores Ctrl-C, so the log keeps working while the script restores the machine after Ctrl-C
-exec > >(trap '' INT TERM; exec tee -a "$LOG_FILE") 2>&1
+# From here on every detail goes to the log only; the terminal (fd 3) gets the view (see "Two outputs")
+exec >>"$LOG_FILE" 2>&1
+BENCH_LOG_ON=1
+echo "Measurement log: $RESULTS_DIR, started $(date), arguments: $ORIGINAL_ARGS"
+
+# The end of the log on the terminal when the run stops with an error nobody explained there yet
+bench_show_log_end() {
+    if [ "$BENCH_SAID_FAIL" = 0 ]; then
+        ui_line fail "Stopped by an error. The last lines of the log:" 2>/dev/null >&3 || true
+        tail -n 15 "$LOG_FILE" 2>/dev/null | grep -v '^\[DETAIL\]' | sed 's/^/    /' 2>/dev/null >&3 || true
+    fi
+    ui_line info "Full log: $LOG_FILE" 2>/dev/null >&3 || true
+}
+
+# Until main() takes over (bench_on_exit): an early stop explains itself and leaves no empty results folder
+bench_early_exit() {
+    local rc=$?
+    if [ -z "$RESUME_DIR" ] && [ -d "$RESULTS_DIR" ] && [ -z "$(find "$RESULTS_DIR" -type f 2>/dev/null | head -1)" ]; then
+        rm -rf "$RESULTS_DIR"
+    fi
+    [ "$rc" = 0 ] || bench_show_log_end
+}
+trap bench_early_exit EXIT
 
 QUICK_BENCH=0
 BENCH_SET=""
@@ -631,14 +679,14 @@ while [[ $# -gt 0 ]]; do
         shift 2
     elif [[ "$arg" == "--config" ]]; then
         if [[ -z "${2:-}" ]]; then
-            echo -e "${RED}[ERROR]${NC} --config requires a file argument"
+            print_status ERROR "--config requires a file argument"
             exit 1
         fi
         CONFIG_FILE="$2"
         shift 2
     elif [[ "$arg" == "--bench" ]]; then
         if [[ -z "${2:-}" ]]; then
-            echo -e "${RED}[ERROR]${NC} --bench requires a path argument"
+            print_status ERROR "--bench requires a path argument"
             exit 1
         fi
         BENCHMARKS_DIR="$2"
@@ -647,7 +695,7 @@ while [[ $# -gt 0 ]]; do
             BENCHMARKS_DIR="$REPO_ROOT/$BENCHMARKS_DIR"
         fi
         if [ ! -d "$BENCHMARKS_DIR" ]; then
-            echo -e "${RED}[ERROR]${NC} Benchmarks directory not found: $BENCHMARKS_DIR"
+            print_status ERROR "Benchmarks directory not found: $BENCHMARKS_DIR"
             exit 1
         fi
         shift 2
@@ -665,11 +713,16 @@ fi
 # one pass, no rest between measurements, machine settings left unchanged.
 if [ -n "${CONFIG_FILE:-}" ]; then
     if [ ! -f "$CONFIG_FILE" ]; then
-        echo -e "${RED}[ERROR]${NC} Config file not found: $CONFIG_FILE"
+        print_status ERROR "Config file not found: $CONFIG_FILE"
         exit 1
     fi
-    cfg_out=$("$PYTHON_PATH" ./tools/bench_config.py "$CONFIG_FILE" --set "${BENCH_SET:-}") || exit 1
-    [ -n "${BENCH_SET// /}" ] && echo -e "${BLUE}[INFO]${NC} Settings from the command line (they win over $CONFIG_FILE):${BENCH_SET}"
+    _cfg_err="$RESULTS_DIR/.config_errors"
+    if ! cfg_out=$("$PYTHON_PATH" ./tools/bench_config.py "$CONFIG_FILE" --set "${BENCH_SET:-}" 2>"$_cfg_err"); then
+        print_lines ERROR < "$_cfg_err"
+        rm -f "$_cfg_err"
+        exit 1
+    fi
+    rm -f "$_cfg_err"
     eval "$cfg_out"
     if [ "$CFG_HTTP_MAX_WORKERS" = "system" ]; then HTTP_MAX_WORKERS=""; else HTTP_MAX_WORKERS="$CFG_HTTP_MAX_WORKERS"; fi
     export MEASURE_SCAPH_STEP_MS="$CFG_SCAPH_STEP_MS"
@@ -679,7 +732,7 @@ if [ -n "${CONFIG_FILE:-}" ]; then
         BENCHMARKS_DIR="$CFG_BENCHMARKS_DIR"
         [[ "$BENCHMARKS_DIR" != /* ]] && BENCHMARKS_DIR="$REPO_ROOT/$BENCHMARKS_DIR"
         if [ ! -d "$BENCHMARKS_DIR" ]; then
-            echo -e "${RED}[ERROR]${NC} BENCHMARKS_DIR of the config not found: $BENCHMARKS_DIR"
+            print_status ERROR "BENCHMARKS_DIR of the config not found: $BENCHMARKS_DIR"
             exit 1
         fi
     fi
@@ -696,7 +749,7 @@ if [ -n "${CONFIG_FILE:-}" ]; then
     if bench_uses_load_tool; then
         why=$("$PYTHON_PATH" -c 'import sys; sys.path.insert(0, "tools"); from plugins.workload import http; print(http.check_tool(sys.argv[1]))' "$CFG_LOAD_TOOL") || why="could not check $CFG_LOAD_TOOL"
         if [ -n "$why" ]; then
-            echo -e "${RED}[ERROR]${NC} LOAD_TOOL=$CFG_LOAD_TOOL: $why"
+            print_status ERROR "LOAD_TOOL=$CFG_LOAD_TOOL: $why"
             exit 1
         fi
     fi
@@ -739,7 +792,10 @@ else
     CFG_CLIENT=local
 fi
 
-# Help/short-info check after option parsing (supports e.g. --bench PATH --help)
+# Help/short-info check after option parsing (supports e.g. --bench PATH --help); printed on the terminal
+case "${1:-}" in
+    "help"|"--help"|"-h"|"concurrency"|"payload") exec >&3 2>&3; [ -z "$RESUME_DIR" ] && rm -rf "$RESULTS_DIR" ;;
+esac
 case "${1:-}" in
     "help"|"--help"|"-h")
         echo "Usage: $0 [TYPE] [IMAGES...] [OPTIONS]"
@@ -799,6 +855,7 @@ TARGET_IMAGES=()
 if [[ $# -gt 0 ]]; then
     # Check for special commands first
     if [[ "$1" == "clean" ]]; then
+        exec >&3 2>&3
         clean_repo
         exit 0
     fi
@@ -808,8 +865,8 @@ if [[ $# -gt 0 ]]; then
         SINGLE_IMAGE="$2"
         SINGLE_DIR=$(find_container_dir "$SINGLE_IMAGE")
         if [[ -z "$SINGLE_DIR" ]]; then
-            echo -e "${RED}[ERROR]${NC} Container '$SINGLE_IMAGE' not found under $BENCHMARKS_DIR"
-            echo "Use the Docker image name (e.g. ws-erlang-yaws-27, dy-erlang-pure-27, st-erlang-cowboy-27)"
+            print_status ERROR "Container '$SINGLE_IMAGE' not found under $BENCHMARKS_DIR"
+            print_status INFO "Use the Docker image name (e.g. ws-erlang-yaws-27, dy-erlang-pure-27, st-erlang-cowboy-27)"
             exit 1
         fi
         if [[ "$SINGLE_DIR" == *"/echo/"* ]]; then
@@ -821,7 +878,7 @@ if [[ $# -gt 0 ]]; then
         elif [[ "$SINGLE_DIR" == *"/static/"* ]]; then
             TARGET_TYPE="static"
         else
-            echo -e "${RED}[ERROR]${NC} Cannot infer type for '$SINGLE_IMAGE' (path: $SINGLE_DIR)"
+            print_status ERROR "Cannot infer type for '$SINGLE_IMAGE' (path: $SINGLE_DIR)"
             exit 1
         fi
         TARGET_IMAGES=("$SINGLE_IMAGE")
@@ -884,7 +941,7 @@ bench_add_variants() {
         for v in "${_variants[@]}"; do
             name="${v%%:*}"; envs="${v#*:}"
             if [ -n "$reads" ] && ! bench_variant_applies "$envs" "$reads"; then
-                echo -e "${BLUE}[INFO]${NC} VARIANTS: $name does not apply to $img (it reads ${reads// /, }); skipped"
+                print_status INFO "VARIANTS: $name does not apply to $img (it reads ${reads// /, }); skipped"
                 continue
             fi
             dockerfile="FROM $img"
@@ -893,7 +950,7 @@ bench_add_variants() {
                 dockerfile+=$'\n'"ENV ${e%%=*}=\"${e#*=}\""
             done
             if ! printf '%s\n' "$dockerfile" | docker build -q -t "$img-$name" - >/dev/null 2>&1; then
-                echo -e "${RED}[ERROR]${NC} VARIANTS: could not build $img-$name from $img."
+                print_status ERROR "VARIANTS: could not build $img-$name from $img."
                 bench_stop_early
             fi
             out+=("$img-$name")
@@ -938,8 +995,8 @@ bench_select_from_config() {
             else
                 img="$s"; dir=$(find_container_dir "$img")
                 if [ -z "$dir" ]; then
-                    echo -e "${RED}[ERROR]${NC} SERVERS: '$s' is not a server folder under $BENCHMARKS_DIR."
-                    echo "For an image built on this machine without a folder, give its type: static:$s, dynamic:$s, websocket:$s or echo:$s"
+                    print_status ERROR "SERVERS: '$s' is not a server folder under $BENCHMARKS_DIR."
+                    print_status INFO "For an image built on this machine without a folder, give its type: static:$s, dynamic:$s, websocket:$s or echo:$s"
                     bench_stop_early
                 fi
                 t=$(bench_type_of_dir "$dir")
@@ -957,14 +1014,14 @@ bench_select_from_config() {
     [ "$BENCH_DO_WS$BENCH_DO_CONC$BENCH_DO_PAYLOAD" != "000" ] || SELECT_WEBSOCKET=()
     [ "$BENCH_DO_ECHO" = 1 ] || SELECT_ECHO=()
     if [ $(( ${#SELECT_STATIC[@]} + ${#SELECT_DYNAMIC[@]} + ${#SELECT_WEBSOCKET[@]} + ${#SELECT_ECHO[@]} )) -eq 0 ]; then
-        echo -e "${RED}[ERROR]${NC} Nothing to measure: no server of the kinds in MEASURE ($CFG_MEASURE) among SERVERS (${CFG_SERVERS:-all found in $BENCHMARKS_DIR})."
+        print_status ERROR "Nothing to measure: no server of the kinds in MEASURE ($CFG_MEASURE) among SERVERS (${CFG_SERVERS:-all found in $BENCHMARKS_DIR})."
         bench_stop_early
     fi
     for img in "${SELECT_STATIC[@]}" "${SELECT_DYNAMIC[@]}" "${SELECT_WEBSOCKET[@]}" "${SELECT_ECHO[@]}"; do
         docker image inspect "$img" >/dev/null 2>&1 || missing+=("$img")
     done
     if [ ${#missing[@]} -gt 0 ]; then
-        echo -e "${RED}[ERROR]${NC} These images are not built: ${missing[*]}. Build them first (make build)."
+        print_status ERROR "These images are not built: ${missing[*]}. Build them first (make build)."
         bench_stop_early
     fi
     # An image built before its recipe last changed would be measured in its old form
@@ -973,8 +1030,8 @@ bench_select_from_config() {
 for name, why in m.stale_images(sys.argv[1], sys.argv[2:]): print(f"  {name}: {why}")' \
         "$BENCHMARKS_DIR" "${SELECT_STATIC[@]}" "${SELECT_DYNAMIC[@]}" "${SELECT_WEBSOCKET[@]}" "${SELECT_ECHO[@]}")
     if [ -n "$stale" ]; then
-        echo -e "${RED}[ERROR]${NC} These images are older than their recipe. Rebuild them first (make build):"
-        echo "$stale"
+        print_status ERROR "These images are older than their recipe. Rebuild them first (make build):"
+        print_lines ERROR <<< "$stale"
         bench_stop_early
     fi
     if [ -n "${CFG_VARIANTS:-}" ]; then
@@ -989,46 +1046,61 @@ for name, why in m.stale_images(sys.argv[1], sys.argv[2:]): print(f"  {name}: {w
         bench_add_native SELECT_WEBSOCKET
         bench_add_native SELECT_ECHO
         local problems
+        print_status INFO "Preparing the native copies of ${#BENCH_NATIVE_OF[@]} server(s) (DEPLOY=native; reused when unchanged) ..."
         problems=$("$PYTHON_PATH" ./tools/native_server.py check "${BENCH_NATIVE_OF[@]}")
         if [ -n "$problems" ]; then
-            echo -e "${RED}[ERROR]${NC} DEPLOY=native: these servers cannot run without Docker (README: server contract):"
-            echo "$problems"
+            print_status ERROR "DEPLOY=native: these servers cannot run without Docker (README: server contract):"
+            print_lines ERROR <<< "$problems"
             bench_stop_early
         fi
     fi
     BENCH_SELECTED=1
 }
 
+# Docker must answer before anything is chosen or started: a stopped daemon would look like "not built"
+if ! command -v docker >/dev/null 2>&1; then
+    print_status ERROR "Docker is not installed (Debian/Ubuntu: sudo apt install docker.io)."
+    exit 1
+fi
+if ! _docker_err=$(timeout 30 docker info --format '{{.ServerVersion}}' 2>&1 >/dev/null); then
+    echo "$_docker_err"
+    case "$_docker_err" in
+        *"permission denied"*)
+            print_status ERROR "This user may not use Docker: sudo usermod -aG docker $USER, then log out and in again." ;;
+        *)
+            print_status ERROR "Docker does not answer (is it running? sudo systemctl start docker)." ;;
+    esac
+    exit 1
+fi
+
 if [ -n "${CONFIG_FILE:-}" ]; then
     if [ "$RUN_ALL" -eq 0 ]; then
-        echo -e "${BLUE}[INFO]${NC} The command line chooses what to measure ($TARGET_TYPE${TARGET_IMAGES[*]:+ ${TARGET_IMAGES[*]}}); MEASURE, SERVERS, VARIANTS and DEPLOY of the config are not used."
+        print_status INFO "The command line chooses what to measure ($TARGET_TYPE${TARGET_IMAGES[*]:+ ${TARGET_IMAGES[*]}}); MEASURE, SERVERS, VARIANTS and DEPLOY of the config are not used."
     else
         bench_select_from_config
     fi
 fi
 
+# Something listens on the port: ss when the machine has it, else a connection attempt (bash /dev/tcp)
+port_listening() {
+    if command -v ss >/dev/null 2>&1; then
+        ss -ltn 2>/dev/null | grep -q ":$1 "
+    else
+        (: < "/dev/tcp/127.0.0.1/$1") 2>/dev/null
+    fi
+}
+
 check_port_free() {
-    local port=$1
+    local port=$1 i who
     for i in {1..10}; do
-        if ! ss -ltn | grep -q ":$port "; then
-            return 0
-        fi
-        print_status "INFO" "Port $port is busy, waiting... ($i/10)"
+        port_listening "$port" || return 0
+        print_status DETAIL "Port $port is busy, waiting... ($i/10)"
         sleep 1
     done
-    # Port is still busy after waiting - show what's using it
-    print_status "ERROR" "Port $port is still in use after waiting. Checking what's using it..."
-    printf "\n"
-    echo "Processes using port $port:"
-    ss -ltnp | grep ":$port " || echo "  (none found via ss)"
-    printf "\n"
-    echo "Docker containers using port $port:"
-    docker ps --filter "publish=$port" --format "table {{.Names}}\t{{.Image}}\t{{.Status}}" 2>/dev/null || echo "  (none found)"
-    printf "\n"
-    echo "To free the port, you can:"
-    echo "  1. Stop benchmark containers: make clean-port PORT=$port"
-    echo "  2. Or manually: docker ps --filter 'publish=$port' -q | xargs docker stop"
-    echo "  3. Or use a different port: HOST_PORT=8002 make run-super-quick"
+    # Still busy after 10 s: say who holds it, on the terminal
+    who=$(docker ps --filter "publish=$port" --format '{{.Names}}' 2>/dev/null | paste -sd, -)
+    [ -n "$who" ] || who=$(ss -ltnp 2>/dev/null | grep ":$port " | grep -o 'users:(("[^"]*' | sed 's/users:(("//' | paste -sd, -)
+    print_status ERROR "Port $port is still in use after 10 s${who:+ (by $who)}. Free it with: make clean-port PORT=$port"
     return 1
 }
 
@@ -1191,11 +1263,11 @@ bench_run_echo_servers() {
         _si=$((_si + 1))
         BENCH_CIDX=$_si
         if ! check_port_free "$HOST_PORT"; then
-            echo -e "${RED}[ERROR]${NC} Port $HOST_PORT is already in use. Please free the port and rerun the benchmark."
+            print_status DETAIL "Port $HOST_PORT is already in use; stopping."
             exit 1
         fi
         if docker ps -a --format '{{.Names}}' | grep -q "^$container$"; then
-            echo -e "${BLUE}[INFO]${NC} Stopping and removing dangling container: $container"
+            print_status DETAIL "Stopping and removing dangling container: $container"
             docker stop "$container" > /dev/null 2>&1 || true
             docker rm "$container" > /dev/null 2>&1 || true
             sleep 1
@@ -1346,7 +1418,7 @@ run_docker_tests() {
     local host_port=$2
     local test_type=$3
     local cpart="${BENCH_CIDX:-?}/${BENCH_CTOTAL:-?}"
-    echo -e "${BLUE}Running $test_type tests for $image on port $host_port${NC} (${cpart})"
+    echo "Running $test_type tests for $image on port $host_port (${cpart})"
     local port_mapping=$(get_container_port_mapping "$image" "$host_port")
     local ntests=0
     local -a test_counts
@@ -1432,18 +1504,13 @@ EOF
         fi
     done
     if [ ${#failed_containers[@]} -eq 0 ]; then
-        printf "\n[RUN SUMMARY] No container failed completely (100%% failed requests or messages).\n"
+        print_status DETAIL "No container failed completely (100% failed requests or messages)."
     else
-        printf "\n[RUN SUMMARY] Containers with 100%% failures:\n"
         for c in "${failed_containers[@]}"; do
-            echo "  - $c"
+            print_status WARNING "Every request or message failed: $c"
         done
     fi
-    # Runs that only partly failed, and runs where the meter fell behind (tools/progress.py)
-    local line
-    while IFS= read -r line; do
-        [ -n "$line" ] && printf "[RUN SUMMARY] WARNING: %s\n" "$line"
-    done < <("$PYTHON_PATH" ./tools/progress.py quality "$results_dir" 2>/dev/null)
+    # Runs that only partly failed, and runs where the meter fell behind: on the end screen (tools/ui.py)
 }
 
 # ---- Repeats, rest and machine settings (from --config) ----
@@ -1488,17 +1555,21 @@ bench_ready_gate() {
         --cpu-speed "${BENCH_CPU_SPEED:-$CFG_READY_CPU_SPEED}" \
         --check-every "$CFG_READY_CHECK_EVERY_SECONDS" --consecutive "$CFG_READY_CONSECUTIVE_CHECKS" \
         --min-wait "$CFG_READY_MIN_WAIT_SECONDS" --max-wait "$CFG_READY_MAX_WAIT_SECONDS" \
-        --on-timeout "$CFG_READY_ON_TIMEOUT" --on-battery "$CFG_ON_BATTERY" || rc=$?
+        --on-timeout "$CFG_READY_ON_TIMEOUT" --on-battery "$CFG_ON_BATTERY" \
+        --status-file "$RESULTS_DIR/.ui/ready" || rc=$?
     if [ "$rc" -ne 0 ]; then
-        print_status "ERROR" "Machine not ready (reason above); stopping the measurement."
+        local why
+        why=$(cat "$RESULTS_DIR/.ui/ready" 2>/dev/null)
+        print_status "ERROR" "Machine not ready: ${why:-see the log}. Stopping the measurement."
         exit 1
     fi
+    rm -f "$RESULTS_DIR/.ui/ready"
     local g
     mapfile -t g < <("$PYTHON_PATH" -c 'import json, sys
 d = json.load(open(sys.argv[1]))
 print(d["waited_s"]); print(d["ready_check"])' "$result")
     rm -f "$result"
-    [ "${g[1]}" != "yes" ] && print_status "WARNING" "Measuring although not ready: ${g[1]}"
+    [ "${g[1]}" != "yes" ] && print_status "WARNING" "Still not ready after ${g[0]} s, measuring anyway (READY_ON_TIMEOUT=measure): ${g[1]#no: }"
     BENCH_GATE_ARGS=(--waited_s "${g[0]}" --ready_check "${g[1]}")
 }
 
@@ -1518,7 +1589,12 @@ csv.writer(sys.stdout).writerow([datetime.datetime.now(datetime.timezone.utc).is
 
 # What the whole measurement contains, for the progress panel and `make status` (kept on resume)
 bench_write_plan() {
+    mkdir -p "$RESULTS_DIR/.ui"
     [ -f "$RESULTS_DIR/plan.json" ] && return 0
+    local plan_name="${CONFIG_FILE:-default}"
+    plan_name="${plan_name#./}"
+    case "$plan_name" in campaigns/*) plan_name="${plan_name#campaigns/}" ;; *) plan_name=$(basename "$plan_name") ;; esac
+    plan_name="${plan_name%.config}"
     local -a levels
     local seconds=None tool=python
     if bench_uses_load_tool; then levels=("${http_rates[@]}"); seconds="$CFG_HTTP_SECONDS"; tool="$CFG_LOAD_TOOL"
@@ -1540,7 +1616,7 @@ bench_write_plan() {
     esac
     "$PYTHON_PATH" - "$RESULTS_DIR/plan.json" <<PLAN || print_status "WARNING" "Could not write plan.json"
 import json, sys
-json.dump({"name": "$(basename "${CONFIG_FILE%.config}")", "total": $BENCH_TOTAL_STEPS, "repeats": $CFG_REPEATS,
+json.dump({"name": "$plan_name", "total": $BENCH_TOTAL_STEPS, "repeats": $CFG_REPEATS,
            "servers": {"static": ${#BENCH_PLAN_STATIC[@]}, "dynamic": ${#BENCH_PLAN_DYNAMIC[@]},
                        "websocket": ${#BENCH_PLAN_WEBSOCKET[@]}, "echo": ${#BENCH_PLAN_ECHO[@]}},
            "http_levels": [$(IFS=,; echo "${levels[*]}")], "load_tool": "$tool", "http_seconds": $seconds,
@@ -1554,13 +1630,19 @@ bench_prepare_client() {
     case "${CFG_CLIENT:-local}" in ssh:*) ;; *) return 0 ;; esac
     local out
     print_status "INFO" "Preparing the client ${CFG_CLIENT#ssh:} (network check, tools) ..."
+    local err="$RESULTS_DIR/.client_errors"
     if ! out=$("$PYTHON_PATH" ./tools/client_setup.py "$RESULTS_DIR" "${CFG_CLIENT#ssh:}" --tool "$CFG_LOAD_TOOL" \
-            --key "$CFG_SSH_KEY" --server-host "$CFG_SERVER_HOST" --link "$CFG_LINK" --wifi "$CFG_ENV_WIFI"); then
+            --key "$CFG_SSH_KEY" --server-host "$CFG_SERVER_HOST" --link "$CFG_LINK" --wifi "$CFG_ENV_WIFI" 2>"$err"); then
+        cat "$err"
+        print_lines ERROR < <(grep -v '^ \|^Traceback' "$err" | tail -3)
+        rm -f "$err"
         bench_stop_early
     fi
+    cat "$err" 2>/dev/null; rm -f "$err"
     eval "$out"
     export MEASURE_CLIENT="$CFG_CLIENT" MEASURE_SSH_KEY="$CFG_SSH_KEY" MEASURE_CLIENT_ROOT="$CLIENT_ROOT" \
         MEASURE_SERVER_HOST="$CLIENT_SERVER_HOST" MEASURE_LINK="$CLIENT_LINK" MEASURE_CLIENT_CLOCK_MS="$CLIENT_CLOCK_MS"
+    print_status OK "Client ${CFG_CLIENT#ssh:} ready: ${CLIENT_LINK:-?} link, load tool checked (details in network.json)"
 }
 
 # Kind of measurement for timing.tsv, from the phase the loops set
@@ -1602,14 +1684,20 @@ bench_measure() {
         prev="$a"
     done
     [ -n "$m_level" ] || m_level="$m_type"
-    if [ -f "$RESULTS_DIR/plan.json" ]; then
-        "$PYTHON_PATH" ./tools/progress.py panel "$RESULTS_DIR" --pass "$BENCH_PASS" --now "${BENCH_NOW_DESC:-$m_server}" \
-            || true
-    fi
-    local t_start=$SECONDS
+    # What runs now, for the live view (tools/ui.py): start, pass, server, level, state
+    local m_text="$m_level"
+    case "$m_level" in
+        *[!0-9]*) [[ "$m_level" == */s ]] && m_text="$(printf "%'d" "${m_level%/s}" 2>/dev/null || echo "${m_level%/s}") req/s" ;;
+        *) m_text="$(printf "%'d" "$m_level" 2>/dev/null || echo "$m_level") requests" ;;
+    esac
+    local now_file="$RESULTS_DIR/.ui/now"
+    printf '%s\t%s\t%s\t%s\twaiting\n' "$(date +%s)" "$BENCH_PASS" "$m_server" "$m_text" 2>/dev/null > "$now_file" || true
+    local t_start=$SECONDS log_mark
+    log_mark=$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)
     export MEASURE_VARIANT="${BENCH_VARIANT_OF[$m_server]:-}" MEASURE_REPEAT="${BENCH_PASS:-}" \
         MEASURE_SESSION="${BENCH_SESSION:-}"
     bench_ready_gate
+    printf '%s\t%s\t%s\t%s\tmeasuring\n' "$(date +%s)" "$BENCH_PASS" "$m_server" "$m_text" 2>/dev/null > "$now_file" || true
     # DEPLOY=native: the item <image>-native runs that image's program without Docker
     local -a tool_args=("$@")
     local native_of="${BENCH_NATIVE_OF[$m_server]:-}"
@@ -1640,7 +1728,7 @@ bench_measure() {
         print_status "WARNING" "Invalid run (conditions during the load, see invalid_runs.csv); measuring it again ($tries/${CFG_INVALID_RUN_RETRIES:-3})"
         bench_ready_gate
     done
-    if [ -n "${CONFIG_FILE:-}" ] && [ "$rc" != 2 ] && [ "$rc" != 3 ] && [ "$rc" != 130 ] && [ "$rc" != 143 ]; then
+    if [ "$rc" != 2 ] && [ "$rc" != 3 ] && [ "$rc" != 130 ] && [ "$rc" != 143 ]; then
         local outcome=ok
         [ "$rc" = 0 ] || outcome="failed"
         printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$((SECONDS - t_start))" "$BENCH_PASS" \
@@ -1656,7 +1744,11 @@ bench_measure() {
             exit 1
             ;;
         3)
-            print_status "ERROR" "The measurement setup is broken (see above); stopping."
+            print_status "ERROR" "The measurement setup is broken; stopping. What the measurement tool said:"
+            local said
+            said=$(tail -n +"$((log_mark + 1))" "$LOG_FILE" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' \
+                | grep -v '^\[' | grep -v '^Running ' | tail -n 8)
+            printf '%s\n' "${said:-(nothing; see the log)}" | print_lines ERROR
             exit 1
             ;;
         130|143)
@@ -1676,7 +1768,7 @@ bench_measure() {
             [ -n "${BENCH_NATIVE_OF[$image]:-}" ] && systemctl --user stop "wseb-$image.scope" >/dev/null 2>&1 || true
             BENCH_FAILURES=$((BENCH_FAILURES + 1))
             BENCH_FAILED_IN_A_ROW=$((BENCH_FAILED_IN_A_ROW + 1))
-            print_status "WARNING" "Measurement failed ($reason); recorded in failures.csv, continuing"
+            print_status DETAIL "Measurement failed ($reason); recorded in failures.csv, continuing"
             if [ "$CFG_FAILURES_STOP_AFTER" -gt 0 ] && [ "$BENCH_FAILED_IN_A_ROW" -ge "$CFG_FAILURES_STOP_AFTER" ]; then
                 print_status "ERROR" "$BENCH_FAILED_IN_A_ROW measurements failed in a row (FAILURES_STOP_AFTER); stopping."
                 exit 1
@@ -1696,7 +1788,7 @@ for name, n in sorted(collections.Counter(r["Container Name"] for r in rows).ite
     print(f"  {name}: {n}")' "$RESULTS_DIR/invalid_runs.csv" || true
     fi
     [ "$BENCH_FAILURES" -gt 0 ] || return 0
-    print_status "WARNING" "$BENCH_FAILURES measurement(s) failed; see $RESULTS_DIR/failures.csv"
+    print_status DETAIL "$BENCH_FAILURES measurement(s) failed; see $RESULTS_DIR/failures.csv"
 }
 
 # Deterministic shuffle of the arguments for one pass (seed + pass number).
@@ -1747,7 +1839,7 @@ bench_apply_environment() {
     for leftover in "$RESULTS_PARENT_DIR"/*/.environment_state.json; do
         [ -f "$leftover" ] || continue
         print_status "ERROR" "The machine settings of an earlier run were never restored ($(dirname "$leftover")). Restore them first, then start again:"
-        echo "  sudo \"$PYTHON_PATH\" ./tools/prepare_environment.py restore --state $leftover"
+        print_status INFO "sudo \"$PYTHON_PATH\" ./tools/prepare_environment.py restore --state $leftover"
         bench_stop_early
     done
     local env_args=(--governor "$CFG_ENV_GOVERNOR" --turbo "$CFG_ENV_TURBO" --cpu-speed "${CFG_ENV_CPU_SPEED:-unchanged}"
@@ -1764,13 +1856,38 @@ bench_apply_environment() {
         exit 1
     fi
     BENCH_ENV_STATE="$RESULTS_DIR/.environment_state.json"
-    print_status "INFO" "Machine settings: governor=$CFG_ENV_GOVERNOR turbo=$CFG_ENV_TURBO cpu_speed=${CFG_ENV_CPU_SPEED:-unchanged} power_profile=${CFG_ENV_POWER_PROFILE:-unchanged} pause_timers=${CFG_ENV_PAUSE_TIMERS:-none} pause_services=${CFG_ENV_PAUSE_SERVICES:-none} stop_containers=$CFG_ENV_STOP_CONTAINERS screen=$CFG_ENV_SCREEN_BRIGHTNESS keyboard_light=$CFG_ENV_KEYBOARD_LIGHT wifi=$CFG_ENV_WIFI bluetooth=$CFG_ENV_BLUETOOTH tcp_tw_reuse=${CFG_ENV_TCP_TW_REUSE:-unchanged}"
-    sudo "$PYTHON_PATH" ./tools/prepare_environment.py apply "${env_args[@]}" --state "$BENCH_ENV_STATE"
+    print_status DETAIL "Machine settings: governor=$CFG_ENV_GOVERNOR turbo=$CFG_ENV_TURBO cpu_speed=${CFG_ENV_CPU_SPEED:-unchanged} power_profile=${CFG_ENV_POWER_PROFILE:-unchanged} pause_timers=${CFG_ENV_PAUSE_TIMERS:-none} pause_services=${CFG_ENV_PAUSE_SERVICES:-none} stop_containers=$CFG_ENV_STOP_CONTAINERS screen=$CFG_ENV_SCREEN_BRIGHTNESS keyboard_light=$CFG_ENV_KEYBOARD_LIGHT wifi=$CFG_ENV_WIFI bluetooth=$CFG_ENV_BLUETOOTH tcp_tw_reuse=${CFG_ENV_TCP_TW_REUSE:-unchanged}"
+    local applied="$RESULTS_DIR/.ui/applied"
+    mkdir -p "$RESULTS_DIR/.ui"
+    sudo "$PYTHON_PATH" ./tools/prepare_environment.py apply "${env_args[@]}" --state "$BENCH_ENV_STATE" > "$applied"
     BENCH_ENV_APPLIED=1
-    if ! "$PYTHON_PATH" ./tools/prepare_environment.py verify "${env_args[@]}"; then
+    cat "$applied"
+    local n_set
+    n_set=$(grep -c ': ' "$applied" 2>/dev/null) || n_set=0
+    print_status OK "Machine settings applied ($n_set; put back at the end; each one is in the log)"
+    bench_env_notes < "$applied"
+    if ! "$PYTHON_PATH" ./tools/prepare_environment.py verify "${env_args[@]}" > "$applied"; then
+        cat "$applied"
+        print_lines ERROR < <(grep 'NOT AS REQUESTED' "$applied" | sed 's/^ *NOT AS REQUESTED: //')
         print_status "ERROR" "Machine settings could not be applied as configured; not measuring."
         exit 1
     fi
+    cat "$applied"
+    rm -f "$applied"
+}
+
+# The lines of a machine-settings step that need a look: what could not be done as asked (warnings) and what this
+# machine does not have (information); everything else is only in the log
+bench_env_notes() {
+    local line
+    while IFS= read -r line; do
+        case "$line" in
+            *"NOT "*|*"could not"*|*"cannot"*|*"holds it at"*|*"is not offered"*|*"Not everything"*)
+                print_status WARNING "${line#"${line%%[! ]*}"}" ;;
+            *"not available"*|*"no battery"*) print_status INFO "${line#"${line%%[! ]*}"}" ;;
+        esac
+    done
+    return 0
 }
 
 # Long steps (a measurement, the readiness check, the settle wait) run in the background and are
@@ -1832,17 +1949,33 @@ bench_ask_stop() {
         bench_stop
     fi
     BENCH_ASKING=1
-    # Whole lines only: the running step goes on printing while this waits for the answer
-    printf '\n[QUESTION] Stop the measurement? Type y and Enter to stop (settings restored; continue later\n           with make resume). Enter, anything else, or no answer within %ss: continue.\n' "$seconds" >&2
+    # The live view steps aside while the question is on the terminal (and comes back after it)
+    local ui_pid="${BENCH_UI_PID:-}"
+    if [ -n "$ui_pid" ]; then
+        # wait (at most 2 s) until the live view has taken its footer away, or it would draw over the question
+        rm -f "$RESULTS_DIR/.ui/paused"
+        kill -USR1 "$ui_pid" 2>/dev/null || true
+        local i
+        for i in $(seq 20); do
+            [ -e "$RESULTS_DIR/.ui/paused" ] && break
+            sleep 0.1
+        done
+    fi
+    {
+        printf '\n'
+        ui_line ask "Stop the measurement? y + Enter stops it (settings put back; make resume continues later)."
+        printf '  Enter, anything else, or no answer within %s s: it goes on.\n' "$seconds"
+    } 2>/dev/null >&3 || true
     rc=0
     read -r -t "$seconds" answer < "$tty" || rc=$?
     BENCH_ASKING=""
+    [ -n "$ui_pid" ] && { kill -USR2 "$ui_pid" 2>/dev/null || true; }
     # read cut short before the timeout (a second Ctrl-C), or y: stop
     if [[ "$answer" == [yY]* ]] || { [ "$rc" -gt 128 ] && [ $((SECONDS - t0)) -lt "$seconds" ]; }; then
         print_status "WARNING" "Stopping (Ctrl-C confirmed)"
         bench_stop
     fi
-    print_status "INFO" "Ctrl-C: continuing (nothing was interrupted)"
+    print_status "INFO" "Going on (the running measurement was not disturbed)"
 }
 
 # The TC66 meter (METERS with tc66): one helper for the whole measurement, a log of its own per session (a resumed
@@ -1895,8 +2028,18 @@ bench_restore_environment() {
     # Started with Ctrl-C and TERM already ignored (only in this subshell), so the restore ignores them
     # from its first instruction, even while Python starts up; it stays on this terminal, where sudo
     # remembers the password (a separate session, e.g. setsid, would need it again)
+    local restored="$RESULTS_DIR/.restore.out" rc=0
     ( trap '' INT TERM; exec sudo -n "$PYTHON_PATH" ./tools/prepare_environment.py restore --state "$BENCH_ENV_STATE" ) \
-        || print_status "WARNING" "Restore failed; run: sudo python3 tools/prepare_environment.py restore --state $BENCH_ENV_STATE"
+        > "$restored" 2>&1 || rc=$?
+    cat "$restored" 2>/dev/null
+    if [ "$rc" = 0 ]; then
+        print_status OK "Machine settings restored"
+        bench_env_notes < "$restored"
+    else
+        bench_env_notes < "$restored"
+        print_status "WARNING" "Restore failed; run: sudo $PYTHON_PATH tools/prepare_environment.py restore --state $BENCH_ENV_STATE"
+    fi
+    rm -f "$restored"
 }
 
 # Keep the machine awake (no sleep, also not when the laptop lid is closed) while measuring
@@ -1907,10 +2050,11 @@ bench_block_sleep() {
     fi
     # In its own process group (setsid): systemd-inhibit starts its sleep with Ctrl-C reset to normal,
     # so a Ctrl-C at the terminal would end the block while the measurement goes on
+    # It ends by itself once this script is gone (even after kill -9), so no block outlives the run
     setsid systemd-inhibit --what=sleep:handle-lid-switch --mode=block --who="web-server benchmarks" \
-        --why="energy measurement running" sleep infinity &
+        --why="energy measurement running" sh -c 'while kill -0 "$0" 2>/dev/null; do sleep 5; done' "$$" &
     BENCH_INHIBIT_PID=$!
-    print_status "INFO" "Sleep and lid-close suspend are blocked until the measurement ends"
+    print_status OK "Sleep and lid-close suspend are blocked until the measurement ends"
 }
 
 bench_unblock_sleep() {
@@ -1942,9 +2086,41 @@ bench_wait_for_charger() {
     print_status "INFO" "Charger connected."
 }
 
+# The live view (tools/ui.py live): rows of finished measurements and a footer, from the results folder; it
+# ignores Ctrl-C (the run asks), and every line for the terminal goes through its events file while it runs
+bench_ui_start() {
+    mkdir -p "$RESULTS_DIR/.ui"
+    BENCH_UI_EVENTS="$RESULTS_DIR/.ui/events"
+    : > "$BENCH_UI_EVENTS"
+    ( trap '' INT; exec "$PYTHON_PATH" ./tools/ui.py live "$RESULTS_DIR" ) 2>>"$LOG_FILE" >&3 &
+    BENCH_UI_PID=$!
+}
+
+# Ends the live view after it has shown everything that is left; never waits more than 5 s
+bench_ui_stop() {
+    [ -n "$BENCH_UI_PID" ] || return 0
+    local pid=$BENCH_UI_PID i
+    BENCH_UI_PID=""
+    kill -TERM "$pid" 2>/dev/null || true
+    for i in $(seq 50); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+}
+
+# The end screen (tools/ui.py end); fails when it cannot be shown (the caller then prints a short line)
+bench_ui_end() {
+    [ -n "${PYTHON_PATH:-}" ] || return 1
+    "$PYTHON_PATH" ./tools/ui.py end "$RESULTS_DIR" --state "$1" --log "${LOG_FILE:-}" 2>>"${LOG_FILE:-/dev/null}" >&3
+}
+
 bench_on_exit() {
+    local rc=$?
     # A closed terminal must not stop the restore (a write to it would end the script)
     trap '' PIPE
+    bench_ui_stop
     rm -f "$RESULTS_DIR/.running"
     bench_stop_tc66
     bench_restore_environment
@@ -1956,14 +2132,23 @@ bench_on_exit() {
     fi
     # Stopped before the measurement wrote anything (e.g. during the settle wait): nothing to keep or to
     # continue, so remove its empty folder (empty folders only; a file is never removed here)
+    # (the plan and the view's own files are not a measurement)
+    if [ -z "$RESUME_DIR" ] && [ ! -f "$RESULTS_DIR/metadata.json" ]; then
+        rm -rf "$RESULTS_DIR/.ui" "$RESULTS_DIR/plan.json"
+    fi
     if [ -z "$RESUME_DIR" ] && [ ! -f "$RESULTS_DIR/metadata.json" ] && [ -z "$(find "$RESULTS_DIR" -type f 2>/dev/null | head -1)" ]; then
         find "$RESULTS_DIR" -depth -type d -empty -delete 2>/dev/null || true
         [ -d "$RESULTS_DIR" ] || print_status "INFO" "Nothing was measured yet; removed the empty $RESULTS_DIR"
+        [ "$rc" = 0 ] || [ "${BENCH_INTERRUPTED:-0}" = "1" ] || bench_show_log_end
     elif [ "${BENCH_INTERRUPTED:-0}" = "1" ]; then
-        print_status "WARNING" "Stopped (Ctrl-C). Finished measurements are kept in $RESULTS_DIR"
-        if [ -n "${CONFIG_FILE:-}" ]; then
-            print_status "INFO" "To continue where it stopped: make resume RESUME=$RESULTS_DIR"
-        fi
+        bench_ui_end stopped || {
+            print_status WARNING "Stopped (Ctrl-C). Finished measurements are kept in $RESULTS_DIR"
+            print_status INFO "To continue where it stopped: make resume RESUME=$RESULTS_DIR"; }
+    elif [ "${BENCH_DONE:-0}" = "1" ]; then
+        bench_ui_end finished || print_status OK "Finished. Results in $RESULTS_DIR"
+    else
+        [ "$BENCH_SAID_FAIL" = 1 ] || bench_show_log_end
+        bench_ui_end error || print_status ERROR "Stopped by an error. Finished measurements are kept in $RESULTS_DIR"
     fi
     cleanup_sudo_keepalive
 }
@@ -1983,7 +2168,7 @@ bench_write_summaries() {
         "$PYTHON_PATH" ./tools/aggregate_repeats.py "${files[@]}" --output "$family/summary.csv" >/dev/null \
             || print_status "WARNING" "Could not summarise $family"
     done
-    print_status "INFO" "Statistics per configuration: <family>/summary.csv (all servers) and <server>_summary.csv"
+    print_status DETAIL "Statistics per configuration: <family>/summary.csv (all servers) and <server>_summary.csv"
 }
 
 # The measurement CSVs in a folder (not summaries, failures or raw data)
@@ -2012,12 +2197,25 @@ main() {
     export BENCH_MEASURE_QUIET
     # Optional: concurrency/payload modes set this so the shared footer SUCCESS line matches the suite.
     BENCH_SUCCESS_TAIL=""
-    start_sudo_keepalive
+    # What will run, before anything changes on the machine: the plan and the box on the terminal
+    bench_init_run_plan
+    BENCH_TOTAL_STEPS=$(( BENCH_TOTAL_STEPS * CFG_REPEATS ))
+    bench_write_plan
+    [ -n "${cfg_out:-}" ] && printf '%s\n' "$cfg_out" > "$RESULTS_DIR/.ui/cfg"
+    "$PYTHON_PATH" ./tools/ui.py header "$RESULTS_DIR" --config "${CONFIG_FILE:-}" --set "${BENCH_SET:-}" \
+        --log "$LOG_FILE" 2>>"$LOG_FILE" >&3 || true
+    # Over SSH without tmux or screen, a dropped connection ends the measurement (restored, resumable)
+    if [ -n "${SSH_CONNECTION:-}" ] && [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ] && [ "${BENCH_TOTAL_STEPS:-0}" -gt 3 ]; then
+        print_status WARNING "Started over SSH without tmux or screen: if the connection drops, the measurement stops (the machine is restored; make resume continues). For long runs, start it inside tmux."
+    fi
+    print_status STEP "Preparing the machine"
     # Restore machine settings on any exit (normal end, error, Ctrl-C), then stop the sudo keepalive.
+    # Set before anything starts, so a Ctrl-C at any moment from here on is handled the same way.
     trap bench_on_exit EXIT
     trap bench_on_ctrl_c INT
     trap bench_stop TERM
     echo $$ > "$RESULTS_DIR/.running"
+    start_sudo_keepalive
     bench_block_sleep
     if [ -n "${CONFIG_FILE:-}" ]; then
         # Without RAPL (most cloud virtual machines) Scaphandre measures nothing: stop now, not after hours
@@ -2027,17 +2225,17 @@ main() {
         fi
         bench_wait_for_charger
         bench_check_disk
-        print_status "INFO" "Free disk space: $(bench_free_gb) GB (raw data kept: ~45 KB per second of measuring; RAW_DATA=$CFG_RAW_DATA)"
+        print_status DETAIL "Free disk space: $(bench_free_gb) GB (raw data kept: ~45 KB per second of measuring; RAW_DATA=$CFG_RAW_DATA)"
     fi
     bench_apply_environment
     bench_start_tc66                              # before the settle wait: the laptop settles with charging off
     bench_prepare_client                          # after the machine settings: the network as it is measured
     if [ -n "${CONFIG_FILE:-}" ]; then
         if [ "$CFG_SETTLE_SECONDS" -gt 0 ]; then
-            print_status "INFO" "Letting the machine settle for ${CFG_SETTLE_SECONDS}s ..."
+            print_status "INFO" "Letting the machine settle for ${CFG_SETTLE_SECONDS} s ..."
             bench_run sleep "$CFG_SETTLE_SECONDS"
         fi
-        print_status "INFO" "Measuring the resting state for ${CFG_RESTING_MEASURE_SECONDS}s ..."
+        print_status "INFO" "Measuring the resting state for ${CFG_RESTING_MEASURE_SECONDS} s ..."
         local _resting
         mapfile -t _resting < <("$PYTHON_PATH" ./tools/readiness.py baseline --seconds "$CFG_RESTING_MEASURE_SECONDS" --programs)
         read -r BENCH_RESTING_TEMP BENCH_RESTING_CPU <<< "${_resting[0]:-}"
@@ -2049,18 +2247,21 @@ main() {
         # References the readiness checks compare to: fixed if configured, else the measured resting values
         BENCH_TEMP_REFERENCE="${CFG_READY_TEMP_REFERENCE_C:-$BENCH_RESTING_TEMP}"
         BENCH_CPU_REFERENCE="${CFG_READY_CPU_BUSY_REFERENCE_PERCENT:-$BENCH_RESTING_CPU}"
+        local ready_text=()
         if [ -z "$CFG_READY_CPU_BUSY_MARGIN_PERCENT" ]; then
-            print_status "INFO" "Resting CPU use: ${BENCH_RESTING_CPU:-unknown}% (CPU check off)"
+            print_status DETAIL "Resting CPU use: ${BENCH_RESTING_CPU:-unknown}% (CPU check off)"
         else
-            print_status "INFO" "Resting CPU use: ${BENCH_RESTING_CPU:-unknown}%; ready when CPU use <= ${BENCH_CPU_REFERENCE:-0} + ${CFG_READY_CPU_BUSY_MARGIN_PERCENT}%"
+            print_status DETAIL "Resting CPU use: ${BENCH_RESTING_CPU:-unknown}%; ready when CPU use <= ${BENCH_CPU_REFERENCE:-0} + ${CFG_READY_CPU_BUSY_MARGIN_PERCENT}%"
+            ready_text+=("CPU use at most $(awk -v a="${BENCH_CPU_REFERENCE:-0}" -v b="$CFG_READY_CPU_BUSY_MARGIN_PERCENT" 'BEGIN{printf "%.1f", a+b}') %")
         fi
         if [ -n "$BENCH_RESTING_CPU" ] && awk -v c="$BENCH_RESTING_CPU" 'BEGIN{exit !(c > 20)}'; then
             print_status "WARNING" "The machine is busy at rest (${BENCH_RESTING_CPU}% CPU); other programs may disturb the measurement"
         fi
         if [ -z "$CFG_READY_TEMP_MARGIN_C" ]; then
-            print_status "INFO" "Resting CPU temperature: ${BENCH_RESTING_TEMP:-unknown} C (temperature check off)"
+            print_status DETAIL "Resting CPU temperature: ${BENCH_RESTING_TEMP:-unknown} C (temperature check off)"
         else
-            print_status "INFO" "Resting CPU temperature: ${BENCH_RESTING_TEMP:-unknown} C; ready when CPU <= ${BENCH_TEMP_REFERENCE:-?} + ${CFG_READY_TEMP_MARGIN_C} C"
+            print_status DETAIL "Resting CPU temperature: ${BENCH_RESTING_TEMP:-unknown} C; ready when CPU <= ${BENCH_TEMP_REFERENCE:-?} + ${CFG_READY_TEMP_MARGIN_C} C"
+            [ -n "$BENCH_TEMP_REFERENCE" ] && ready_text+=("CPU at most $(awk -v a="$BENCH_TEMP_REFERENCE" -v b="$CFG_READY_TEMP_MARGIN_C" 'BEGIN{printf "%.0f", a+b}') °C")
         fi
         # Settings for readiness check 2, done by the measurement tools right before the load
         export MEASURE_READY_TEMP_REFERENCE_C="$BENCH_TEMP_REFERENCE"
@@ -2074,13 +2275,21 @@ main() {
             read -r speed_mhz speed_source <<< "$("$PYTHON_PATH" ./tools/run_metadata.py expected-cpu-speed "${CFG_ENV_CPU_SPEED:-}")"
             if [ -n "$speed_mhz" ]; then
                 BENCH_CPU_SPEED="$speed_mhz"
-                print_status "INFO" "Expected CPU speed: $speed_mhz MHz ($speed_source); a run capped below it is not ready, or invalid during its load"
+                print_status DETAIL "Expected CPU speed: $speed_mhz MHz ($speed_source); a run capped below it is not ready, or invalid during its load"
             else
                 BENCH_CPU_SPEED=off
                 print_status "WARNING" "Expected CPU speed unknown (the CPU states no rated speed): the CPU speed check is off. Set READY_CPU_SPEED=<MHz> or ENV_CPU_SPEED=<MHz> in the config to check it"
             fi
         fi
         export MEASURE_READY_CPU_SPEED="$BENCH_CPU_SPEED"
+        case "$BENCH_CPU_SPEED" in ''|off) ;; *) ready_text+=("CPU at $BENCH_CPU_SPEED MHz") ;; esac
+        local resting="Resting: CPU ${BENCH_RESTING_TEMP:-?} °C, ${BENCH_RESTING_CPU:-?} % busy"
+        if [ ${#ready_text[@]} -gt 0 ]; then
+            local joined
+            joined=$(printf '%s, ' "${ready_text[@]}")
+            resting+=" · every run starts when: ${joined%, }"
+        fi
+        print_status OK "$resting"
         export MEASURE_READY_CHECK_EVERY_SECONDS="$CFG_READY_CHECK_EVERY_SECONDS"
         export MEASURE_READY_CONSECUTIVE_CHECKS="$CFG_READY_CONSECUTIVE_CHECKS"
         export MEASURE_READY_MAX_WAIT_SECONDS="$CFG_READY_MAX_WAIT_SECONDS"
@@ -2127,12 +2336,12 @@ main() {
         --set env_screen_brightness="${CFG_ENV_SCREEN_BRIGHTNESS:-}" --set env_keyboard_light="${CFG_ENV_KEYBOARD_LIGHT:-}" \
         --set env_wifi="${CFG_ENV_WIFI:-}" --set env_bluetooth="${CFG_ENV_BLUETOOTH:-}" --set env_tcp_tw_reuse="${CFG_ENV_TCP_TW_REUSE:-}" --set env_battery_charging="${CFG_ENV_BATTERY_CHARGING:-}" --set on_battery="${CFG_ON_BATTERY:-}" \
         || print_status "WARNING" "Could not write $RESULTS_DIR/metadata.json"
-    print_status "INFO" "Starting benchmarks at $(date)"
-    print_status "INFO" "Results will be saved to: $RESULTS_DIR"
+    print_status DETAIL "Starting benchmarks at $(date)"
+    print_status DETAIL "Results will be saved to: $RESULTS_DIR"
     if [ -n "$HTTP_MAX_WORKERS" ]; then
-        print_status "INFO" "HTTP client max workers: $HTTP_MAX_WORKERS (column \"HTTP Max Workers\" in static/dynamic CSVs; override with HTTP_MAX_WORKERS=N or HTTP_MAX_WORKERS=system)"
+        print_status DETAIL "HTTP client max workers: $HTTP_MAX_WORKERS (column \"HTTP Max Workers\" in static/dynamic CSVs)"
     else
-        print_status "INFO" "HTTP client max workers: System default (column \"HTTP Max Workers\" in static/dynamic CSVs; set HTTP_MAX_WORKERS=100 for reproducible runs)"
+        print_status DETAIL "HTTP client max workers: System default (column \"HTTP Max Workers\" in static/dynamic CSVs)"
     fi
     # Session: 1 for the first start, 2 after the first resume, ... (the "Session" column)
     BENCH_SESSION=$("$PYTHON_PATH" -c 'import json, sys
@@ -2140,20 +2349,20 @@ try:
     print(1 + len(json.load(open(sys.argv[1])).get("resumes", [])))
 except (OSError, ValueError):
     print(1)' "$RESULTS_DIR/metadata.json")
-    bench_init_run_plan
     # The ID of every image before the first run, so a resume can tell whether one was rebuilt since
     if [ -z "$RESUME_DIR" ]; then
         "$PYTHON_PATH" ./tools/run_metadata.py images "$RESULTS_DIR" \
             "${BENCH_PLAN_STATIC[@]}" "${BENCH_PLAN_DYNAMIC[@]}" "${BENCH_PLAN_WEBSOCKET[@]}" "${BENCH_PLAN_ECHO[@]}" \
             || print_status "WARNING" "Could not record the image IDs in metadata.json"
     fi
-    BENCH_TOTAL_STEPS=$(( BENCH_TOTAL_STEPS * CFG_REPEATS ))
-    [ -n "${CONFIG_FILE:-}" ] && bench_write_plan
     # The results index lists this measurement as running (rebuilt again at the end)
     "$PYTHON_PATH" ./tools/results_index.py index "$RESULTS_PARENT_DIR" --quiet || true
     if [ "$CFG_REPEATS" -gt 1 ]; then
-        print_status "INFO" "Repeats: $CFG_REPEATS passes (shuffle=$CFG_SHUFFLE seed=$CFG_SHUFFLE_SEED), $BENCH_TOTAL_STEPS measurements in total"
+        print_status DETAIL "Repeats: $CFG_REPEATS passes (shuffle=$CFG_SHUFFLE seed=$CFG_SHUFFLE_SEED), $BENCH_TOTAL_STEPS measurements in total"
     fi
+    print_status OK "Machine and software recorded (metadata.json)"
+    print_status STEP "Measuring · Ctrl-C asks before it stops · make watch shows this from another terminal"
+    bench_ui_start
     local base_static=("${BENCH_PLAN_STATIC[@]}")
     local base_dynamic=("${BENCH_PLAN_DYNAMIC[@]}")
     local base_websocket=("${BENCH_PLAN_WEBSOCKET[@]}")
@@ -2193,7 +2402,7 @@ except (OSError, ValueError):
 bench_run_pass() {
     local _si=0
     if [[ $RUN_ALL -eq 1 ]]; then
-        print_status "INFO" "Running all benchmarks..."
+        print_status DETAIL "Running all benchmarks..."
         local static_containers=("${BENCH_PLAN_STATIC[@]}")
         [ ${#static_containers[@]} -gt 0 ] && print_section "Static Container Tests"
         BENCH_PHASE="static HTTP"
@@ -2203,12 +2412,12 @@ bench_run_pass() {
             _si=$((_si + 1))
             BENCH_CIDX=$_si
             if ! check_port_free "$HOST_PORT"; then
-                echo -e "${RED}[ERROR]${NC} Port $HOST_PORT is already in use. Please free the port and rerun the benchmark."
+                print_status DETAIL "Port $HOST_PORT is already in use; stopping."
                 exit 1
             fi
             # Before starting each container:
             if docker ps -a --format '{{.Names}}' | grep -q "^$container$"; then
-                echo -e "${BLUE}[INFO]${NC} Stopping and removing dangling container: $container"
+                print_status DETAIL "Stopping and removing dangling container: $container"
                 docker stop "$container" > /dev/null 2>&1 || true
                 docker rm "$container" > /dev/null 2>&1 || true
                 sleep 1
@@ -2225,12 +2434,12 @@ bench_run_pass() {
             _si=$((_si + 1))
             BENCH_CIDX=$_si
             if ! check_port_free "$HOST_PORT"; then
-                echo -e "${RED}[ERROR]${NC} Port $HOST_PORT is already in use. Please free the port and rerun the benchmark."
+                print_status DETAIL "Port $HOST_PORT is already in use; stopping."
                 exit 1
             fi
             # Before starting each container:
             if docker ps -a --format '{{.Names}}' | grep -q "^$container$"; then
-                echo -e "${BLUE}[INFO]${NC} Stopping and removing dangling container: $container"
+                print_status DETAIL "Stopping and removing dangling container: $container"
                 docker stop "$container" > /dev/null 2>&1 || true
                 docker rm "$container" > /dev/null 2>&1 || true
                 sleep 1
@@ -2248,12 +2457,12 @@ bench_run_pass() {
             _si=$((_si + 1))
             BENCH_CIDX=$_si
             if ! check_port_free "$HOST_PORT"; then
-                echo -e "${RED}[ERROR]${NC} Port $HOST_PORT is already in use. Please free the port and rerun the benchmark."
+                print_status DETAIL "Port $HOST_PORT is already in use; stopping."
                 exit 1
             fi
             # Before starting each container:
             if docker ps -a --format '{{.Names}}' | grep -q "^$container$"; then
-                echo -e "${BLUE}[INFO]${NC} Stopping and removing dangling container: $container"
+                print_status DETAIL "Stopping and removing dangling container: $container"
                 docker stop "$container" > /dev/null 2>&1 || true
                 docker rm "$container" > /dev/null 2>&1 || true
                 sleep 1
@@ -2270,12 +2479,12 @@ bench_run_pass() {
             _si=$((_si + 1))
             BENCH_CIDX=$_si
             if ! check_port_free "$HOST_PORT"; then
-                echo -e "${RED}[ERROR]${NC} Port $HOST_PORT is already in use. Please free the port and rerun the benchmark."
+                print_status DETAIL "Port $HOST_PORT is already in use; stopping."
                 exit 1
             fi
             # Before starting each container:
             if docker ps -a --format '{{.Names}}' | grep -q "^$container$"; then
-                echo -e "${BLUE}[INFO]${NC} Stopping and removing dangling container: $container"
+                print_status DETAIL "Stopping and removing dangling container: $container"
                 docker stop "$container" > /dev/null 2>&1 || true
                 docker rm "$container" > /dev/null 2>&1 || true
                 sleep 1
@@ -2303,12 +2512,12 @@ bench_run_pass() {
                     _si=$((_si + 1))
                     BENCH_CIDX=$_si
                     if ! check_port_free "$HOST_PORT"; then
-                        echo -e "${RED}[ERROR]${NC} Port $HOST_PORT is already in use. Please free the port and rerun the benchmark."
+                        print_status DETAIL "Port $HOST_PORT is already in use; stopping."
                         exit 1
                     fi
                     # Before starting each container:
                     if docker ps -a --format '{{.Names}}' | grep -q "^$container$"; then
-                        echo -e "${BLUE}[INFO]${NC} Stopping and removing dangling container: $container"
+                        print_status DETAIL "Stopping and removing dangling container: $container"
                         docker stop "$container" > /dev/null 2>&1 || true
                         docker rm "$container" > /dev/null 2>&1 || true
                         sleep 1
@@ -2325,12 +2534,12 @@ bench_run_pass() {
                     _si=$((_si + 1))
                     BENCH_CIDX=$_si
                     if ! check_port_free "$HOST_PORT"; then
-                        echo -e "${RED}[ERROR]${NC} Port $HOST_PORT is already in use. Please free the port and rerun the benchmark."
+                        print_status DETAIL "Port $HOST_PORT is already in use; stopping."
                         exit 1
                     fi
                     # Before starting each container:
                     if docker ps -a --format '{{.Names}}' | grep -q "^$container$"; then
-                        echo -e "${BLUE}[INFO]${NC} Stopping and removing dangling container: $container"
+                        print_status DETAIL "Stopping and removing dangling container: $container"
                         docker stop "$container" > /dev/null 2>&1 || true
                         docker rm "$container" > /dev/null 2>&1 || true
                         sleep 1
@@ -2347,12 +2556,12 @@ bench_run_pass() {
                     _si=$((_si + 1))
                     BENCH_CIDX=$_si
                     if ! check_port_free "$HOST_PORT"; then
-                        echo -e "${RED}[ERROR]${NC} Port $HOST_PORT is already in use. Please free the port and rerun the benchmark."
+                        print_status DETAIL "Port $HOST_PORT is already in use; stopping."
                         exit 1
                     fi
                     # Before starting each container:
                     if docker ps -a --format '{{.Names}}' | grep -q "^$container$"; then
-                        echo -e "${BLUE}[INFO]${NC} Stopping and removing dangling container: $container"
+                        print_status DETAIL "Stopping and removing dangling container: $container"
                         docker stop "$container" > /dev/null 2>&1 || true
                         docker rm "$container" > /dev/null 2>&1 || true
                         sleep 1
@@ -2370,12 +2579,12 @@ bench_run_pass() {
                     _si=$((_si + 1))
                     BENCH_CIDX=$_si
                     if ! check_port_free "$HOST_PORT"; then
-                        echo -e "${RED}[ERROR]${NC} Port $HOST_PORT is already in use. Please free the port and rerun the benchmark."
+                        print_status DETAIL "Port $HOST_PORT is already in use; stopping."
                         exit 1
                     fi
                     # Before starting each container:
                     if docker ps -a --format '{{.Names}}' | grep -q "^$container$"; then
-                        echo -e "${BLUE}[INFO]${NC} Stopping and removing dangling container: $container"
+                        print_status DETAIL "Stopping and removing dangling container: $container"
                         docker stop "$container" > /dev/null 2>&1 || true
                         docker rm "$container" > /dev/null 2>&1 || true
                         sleep 1
@@ -2394,12 +2603,12 @@ bench_run_pass() {
                     _si=$((_si + 1))
                     BENCH_CIDX=$_si
                     if ! check_port_free "$HOST_PORT"; then
-                        echo -e "${RED}[ERROR]${NC} Port $HOST_PORT is already in use. Please free the port and rerun the benchmark."
+                        print_status DETAIL "Port $HOST_PORT is already in use; stopping."
                         exit 1
                     fi
                     # Before starting each container:
                     if docker ps -a --format '{{.Names}}' | grep -q "^$container$"; then
-                        echo -e "${BLUE}[INFO]${NC} Stopping and removing dangling container: $container"
+                        print_status DETAIL "Stopping and removing dangling container: $container"
                         docker stop "$container" > /dev/null 2>&1 || true
                         docker rm "$container" > /dev/null 2>&1 || true
                         sleep 1
@@ -2422,16 +2631,10 @@ bench_run_pass() {
 }
 
 bench_finish_main() {
-    printf "\n"
     if [ "${BENCH_TOTAL_STEPS:-0}" -gt 0 ]; then
-        print_status "INFO" "Measurement steps finished: ${BENCH_STEP}/${BENCH_TOTAL_STEPS} (total elapsed $(bench_elapsed_human))"
+        print_status DETAIL "Measurement steps finished: ${BENCH_STEP}/${BENCH_TOTAL_STEPS} (total elapsed $(bench_elapsed_human))"
     fi
-    if [ -n "$BENCH_SUCCESS_TAIL" ]; then
-        print_status "SUCCESS" "$BENCH_SUCCESS_TAIL at $(date)"
-    else
-        print_status "SUCCESS" "Benchmarks completed at $(date)"
-    fi
-    print_status "INFO" "Results saved to: $RESULTS_DIR"
+    print_status DETAIL "${BENCH_SUCCESS_TAIL:-Benchmarks completed} at $(date); results in $RESULTS_DIR"
 }
 
 main "$@"
@@ -2439,4 +2642,5 @@ print_run_summary
 bench_report_failures
 bench_write_summaries
 "$PYTHON_PATH" ./tools/run_metadata.py end "$RESULTS_DIR" \
-    || echo "[WARN] Could not complete $RESULTS_DIR/metadata.json"
+    || print_status WARNING "Could not complete $RESULTS_DIR/metadata.json"
+BENCH_DONE=1           # the end screen (bench_on_exit) shows the results table

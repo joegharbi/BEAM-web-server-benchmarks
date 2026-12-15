@@ -207,25 +207,36 @@ What only you can do, before a long measurement:
 
 ### Watching the progress
 
-Before every measurement the run prints a short panel:
+The run starts with a box that says what it will do (servers, load, meters, machine settings, how many
+measurements and about how long), then prepares the machine, then prints one row per finished
+measurement under a small footer that stays at the bottom:
 
 ```
-──────────────────────────────────────────────────────────────────────────
- static · repeat 2 of 5 · measurement 248 of 1210 (20% done)  ██████░░░░░░░░░░░░░░░░░░░░░░
- Time    spent 9h41m · left ~28h10m · done around Sat 04 Oct 14:20
- Now     st-elixir-cowboy-1-20-4-nobw · level 5/11 · 20000 requests · server 3 of 22 in this repeat
- Last    st-gleam-mist-1-19-0 · 80,000 requests · load 98.1 s · 816 req/s · container 211.4 J · machine 977 J · ok
- Health  no failures · CPU 41 °C · disk 4.9 GB free
-──────────────────────────────────────────────────────────────────────────
+Repeat 2 of 3 ──────────────────────────────────────────────────────────────────────────────
+      #  Server                                   Level   Time         Rate    Laptop    Server
+✓  7/18  st-erlang-pure-29-1-1-nobw          80,000 req   96 s    837 req/s     865 J    14.4 J
+✗  8/18  st-erlang-pure-29-1-1-nobw-native   80,000 req  failed: health check failed: no HTTP 200
+                                                         from the container within the wait time
+────────────────────────────────────────────────────────────────────────────────────────────────
+━━━━━━━━━━━━━━━━━━━━━━╺━━━━━━━━━━━━━━━━━━━━━━━━━━━  8/18  44%
+Time    repeat 2 of 3 · spent 21 min · left 27 min · done around 15:55
+Now     st-java-pure-27 · 80,000 requests · measuring 0:41
+Health  1 failed · CPU 38 °C · 1,800 MHz · disk 16.5 GB free
 ```
 
-The time left is estimated from the measurements already done (HTTP: overhead plus seconds per request,
-fitted to the finished runs; WebSocket: mean per test family); until three are done it uses rough values
-from the pilot and says so. The panel is printed only between measurements, plus one line per minute
-during a long load: drawing on the screen costs CPU on the measured machine, so the output stays sparse.
-`make status` prints the same panel on demand, from any terminal, and says whether the measurement is
-running, finished or stopped. `VERBOSE=1` (`make run CONFIG=my.config VERBOSE=1`) shows every detail of
-every measurement.
+Laptop is the energy of the whole machine (Host Energy), Server the server's share (Container Energy).
+While the machine is not yet ready for the next run, the footer says why. At the end a table gives the
+median of the repeats per server and level, with how much the repeats differ.
+
+The time left is estimated from the measurements already done; until three are done it uses rough values
+and says "about". The footer is redrawn every 15 s during a load (drawing costs CPU on the measured
+machine; the view uses about 0.2 % of one core) and adapts to the width of the terminal. Every detail goes
+to the log named in the box (`tail -f logs/run_<time>.log`; `VERBOSE=1` adds the measurement tools' own
+details). `make watch` shows the same view from any other terminal or over SSH (Ctrl-C there closes only
+the view), and `make status` takes one look: running, finished or stopped, and the command to continue.
+Over SSH, start long runs inside `tmux` so that a dropped connection does not stop them; the run warns
+when it is started over SSH without it. Without colours (a log, a pipe, `NO_COLOR=1`) the same lines are
+printed as plain text.
 
 ### Stopping and resuming
 

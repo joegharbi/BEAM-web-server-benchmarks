@@ -7,6 +7,7 @@ import csv
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,12 @@ import scaphandre_energy as se  # noqa: E402
 
 with open("/proc/sys/kernel/pid_max") as _fh:
     NOPID = int(_fh.read()) + 1000  # an ID no task can have
+
+
+def log_of(text):
+    """The log file a run names on the terminal (logs/run_<time>.log), or ""."""
+    m = re.search(r"logs/run_[0-9_-]+\.log", text)
+    return m.group(0) if m else ""
 
 
 def entry(t, host_w, consumers):
@@ -1020,7 +1027,7 @@ exec "$@"
             for name in set(os.listdir(os.path.join(ROOT, "results"))) - before:
                 shutil.rmtree(os.path.join(ROOT, "results", name), ignore_errors=True)
         text = "".join(out)
-        log = text.split("Logging to ", 1)[1].split()[0] if "Logging to " in text else ""
+        log = log_of(text)
         if log and os.path.isfile(os.path.join(ROOT, log)):
             os.remove(os.path.join(ROOT, log))
         self.assertEqual(p.returncode, 130, text)                       # not killed by a broken pipe (-13)
@@ -1524,7 +1531,7 @@ class FixesFromTheRealCheck(LaptopSettings):
                 shutil.rmtree(os.path.join(ROOT, "results", name), ignore_errors=True)
         with open(out_file) as fh:
             out = fh.read()
-        log = out.split("Logging to ", 1)[1].split()[0] if "Logging to " in out else ""
+        log = log_of(out)
         if log and os.path.isfile(os.path.join(ROOT, log)):
             os.remove(os.path.join(ROOT, log))
         self.assertEqual(r.returncode, 1, out)
@@ -1583,8 +1590,7 @@ class WhatToMeasure(unittest.TestCase):
                 time.sleep(0.1)
                 with open(out_file) as fh:
                     text = fh.read()
-                if p.poll() is not None or "Results directory:" in text and "measurements in total" in text \
-                        or "WS payload:" in text:
+                if p.poll() is not None or "Ctrl-C asks before it stops" in text:   # measuring starts
                     break
             if p.poll() is None:
                 os.killpg(p.pid, signal.SIGINT)
@@ -1596,27 +1602,27 @@ class WhatToMeasure(unittest.TestCase):
                 shutil.rmtree(os.path.join(ROOT, "results", name), ignore_errors=True)
         with open(out_file) as fh:
             text = fh.read()
-        log = text.split("Logging to ", 1)[1].split()[0] if "Logging to " in text else ""
+        log = log_of(text)
         if log and os.path.isfile(os.path.join(ROOT, log)):
             os.remove(os.path.join(ROOT, log))
         return p.returncode, text
 
     def test_selected_servers_and_kinds(self):
         rc, out = self.run_until_plan("MEASURE=static\nSERVERS=st-a static:my-img\nHTTP_REQUESTS=1000 2000 3000\n")
-        self.assertIn("Static HTTP:     2 containers × 3 levels = 6", out)
-        self.assertIn("Dynamic HTTP:    0 containers", out)
-        self.assertIn("WS concurrency:  0 ×", out)
+        self.assertIn("= 2 static × 3 levels", out)
+        self.assertNotIn("dynamic ×", out)
+        self.assertNotIn("concurrency ×", out)
 
     def test_load_tool_levels_are_its_rates(self):
         # Step 6c: with a load tool the levels are HTTP_RATES (not HTTP_REQUESTS), also in quick runs
         rc, out = self.run_until_plan("MEASURE=static\nSERVERS=st-a static:my-img\nHTTP_REQUESTS=1000 2000 3000\n"
                                       "LOAD_TOOL=oha\nHTTP_RATES=1000 5000\n")
-        self.assertIn("Static HTTP:     2 containers × 2 levels = 4", out)
+        self.assertIn("= 2 static × 2 levels", out)
 
     def test_profiles_reach_the_plan(self):
         # Step 6e: pieces stacked in the file; smoke after oha-rates leaves one rate
         rc, out = self.run_until_plan("USE=oha-rates smoke\nMEASURE=static\nSERVERS=st-a st-b\n")
-        self.assertIn("Static HTTP:     2 containers × 1 levels = 2", out)
+        self.assertIn("= 2 static × 1 level", out)
 
     def test_unknown_name_stops_before_anything(self):
         rc, out = self.run_until_plan("SERVERS=st-zzz\n")
@@ -1721,7 +1727,7 @@ class Variants(WhatToMeasure):
     def test_variants_join_the_plan_and_are_built(self):
         rc, out = self.run_until_plan("MEASURE=static\nSERVERS=st-a st-b\nHTTP_REQUESTS=1000\n"
                                       "VARIANTS=nobw:ERL_FLAGS=+sbwt none +sbwtdcpu none +sbwtdio none\n")
-        self.assertIn("Static HTTP:     4 containers × 1 levels = 4", out)
+        self.assertIn("= 4 static × 1 level", out)
         builds = [open(os.path.join(self.d, f)).read() for f in os.listdir(self.d) if f.startswith("build.")]
         self.assertEqual(sorted(b.splitlines()[0] for b in builds), ["FROM st-a", "FROM st-b"])
         self.assertTrue(all('ENV ERL_FLAGS="+sbwt none +sbwtdcpu none +sbwtdio none"' in b for b in builds))
@@ -1733,7 +1739,7 @@ class Variants(WhatToMeasure):
                                       "VARIANTS=nobw:ERL_FLAGS=+sbwt none\n",
                                       extra_env={"FAKE_OPTIONS_IMAGE": "st-b", "FAKE_OPTIONS": "JAVA_TOOL_OPTIONS"})
         self.assertIn("VARIANTS: nobw does not apply to st-b (it reads JAVA_TOOL_OPTIONS); skipped", out)
-        self.assertIn("Static HTTP:     3 containers × 1 levels = 3", out)        # st-a, st-a-nobw, st-b
+        self.assertIn("= 3 static × 1 level", out)        # st-a, st-a-nobw, st-b
         builds = [open(os.path.join(self.d, f)).read() for f in os.listdir(self.d) if f.startswith("build.")]
         self.assertEqual([b.splitlines()[0] for b in builds], ["FROM st-a"])
 
@@ -1780,7 +1786,7 @@ class LeftoverSettings(unittest.TestCase):
     def test_unchanged_settings_still_run(self):
         rc, out = self.run_until_plan("MEASURE=static\nSERVERS=st-a\nHTTP_REQUESTS=1000\n")
         self.assertNotIn("never restored", out)
-        self.assertIn("Static HTTP:     1 containers", out)
+        self.assertIn("= 1 static × 1 level", out)
 
 
 
@@ -2190,7 +2196,7 @@ class UnfinishedMeasurement(unittest.TestCase):
         import run_metadata
         rc, out = self.h.run_until_plan(self.CONFIG, extra_env={"BENCH_UNFINISHED_ANSWER": "n"})
         self.assertIn("is marked abandoned", out)
-        self.assertIn("Static HTTP:     1 containers", out)                   # the new run went on
+        self.assertIn("= 1 static × 1 level", out)                   # the new run went on
         self.assertTrue(os.path.exists(os.path.join(self.old, ".abandoned")))
         with open(os.path.join(self.old, "metadata.json")) as fh:
             self.assertIn("abandoned_at_utc", json.load(fh))
@@ -2216,7 +2222,7 @@ class UnfinishedMeasurement(unittest.TestCase):
         self.assertIn("cannot be continued", out)
         self.assertIn("is marked abandoned", out)
         self.assertNotIn("Continuing the unfinished measurement", out)
-        self.assertIn("Static HTTP:     1 containers", out)
+        self.assertIn("= 1 static × 1 level", out)
 
     def test_cannot_be_continued_even_when_asked(self):
         self.make_unresumable()
@@ -2259,20 +2265,20 @@ class Deploy(WhatToMeasure):
     def test_both_ways(self):
         rc, out = self.run_until_plan("MEASURE=static\nSERVERS=st-a st-b\nHTTP_REQUESTS=1000\nDEPLOY=container native\n"
                                       "VARIANTS=nobw:ERL_FLAGS=+sbwt none\n")
-        self.assertIn("Static HTTP:     8 containers × 1 levels = 8", out)       # 2 servers x 2 variants x 2 ways
+        self.assertIn("= 8 static × 1 level", out)       # 2 servers x 2 variants x 2 ways
         # one copy per server: its -nobw variant has the same files (the copy is named after whichever came first)
         copies = sorted(os.listdir(self.native))
         self.assertEqual(len(copies), 2)
         self.assertEqual(sorted(c.replace("-nobw", "") for c in copies), ["st-a", "st-b"])
-        self.assertEqual(out.count("Preparing native copies"), 4)                # every image is still checked
+        self.assertIn("Preparing the native copies of 4 server(s)", out)        # every image is still checked
 
     def test_native_only(self):
         rc, out = self.run_until_plan("MEASURE=static\nSERVERS=st-a\nHTTP_REQUESTS=1000\nDEPLOY=native\n")
-        self.assertIn("Static HTTP:     1 containers × 1 levels = 1", out)
+        self.assertIn("= 1 static × 1 level", out)
 
     def test_container_is_the_default(self):
         rc, out = self.run_until_plan("MEASURE=static\nSERVERS=st-a\nHTTP_REQUESTS=1000\n")
-        self.assertIn("Static HTTP:     1 containers × 1 levels = 1", out)
+        self.assertIn("= 1 static × 1 level", out)
         self.assertFalse(os.path.exists(self.native))
 
     def test_server_without_the_contract_stops_before_anything(self):
@@ -2693,7 +2699,7 @@ class ConfirmStop(unittest.TestCase):
     def test_anything_else_or_no_answer_continues(self):
         for answer in ("n\n", "", "\n"):
             out = self.harness(answer, body="bench_on_ctrl_c; echo after")
-            self.assertIn("continuing (nothing was interrupted)", out, repr(answer))
+            self.assertIn("Going on (the running measurement was not disturbed)", out, repr(answer))
             self.assertIn("after", out)
 
     def test_timeout_continues_under_set_e(self):
@@ -2711,8 +2717,21 @@ class ConfirmStop(unittest.TestCase):
         out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
                              start_new_session=True).stdout
         shutil.rmtree(d)
-        self.assertIn("continuing", out)
+        self.assertIn("Going on", out)
         self.assertIn("after", out)
+
+    def test_ctrl_c_between_measurements_goes_on(self):
+        # A terminal Ctrl-C reaches every program in the foreground: a plain `sleep` between two measurements
+        # died with it and `set -e` ended the run although the answer was "go on"
+        out = self.harness("n\n", body=f"""
+            eval "$(sed -n '/^sleep() {{$/,/^}}$/p' "{ROOT}/scripts/run_benchmarks.sh")"
+            trap bench_on_ctrl_c INT
+            ( command sleep 0.5; kill -INT -$$ ) &
+            sleep 2
+            echo after""")
+        self.assertIn("Going on", out)
+        self.assertIn("after", out)
+        self.assertIn("exit 0 interrupted=0", out)
 
     @unittest.skipUnless(shutil.which("systemd-inhibit") and shutil.which("setsid"), "needs systemd-inhibit")
     def test_sleep_block_survives_ctrl_c(self):
@@ -2745,7 +2764,7 @@ class ConfirmStop(unittest.TestCase):
             ( sleep 1; kill -INT -$$ ) &                     # the whole group, as a terminal Ctrl-C
             rc=0; bench_run sh -c 'sleep 2; exit 7' || rc=$?; echo "step exit $rc" """
         out = self.harness("n\n", body=body)
-        self.assertIn("continuing", out)
+        self.assertIn("Going on", out)
         self.assertIn("step exit 7", out)
 
     def test_stop_ends_the_step(self):
@@ -3860,8 +3879,8 @@ class RunQuality(unittest.TestCase):
         self.assertEqual(progress.quality_lines(tempfile.mkdtemp()), [])
 
     def test_run_summary_and_measure_core_use_it(self):
-        with open(os.path.join(ROOT, "scripts", "run_benchmarks.sh")) as fh:
-            self.assertIn("./tools/progress.py quality", fh.read())
+        with open(os.path.join(ROOT, "tools", "ui.py")) as fh:              # the end screen lists them
+            self.assertIn("progress.quality_lines(folder)", fh.read())
         with open(os.path.join(ROOT, "tools", "measure_core.py")) as fh:
             src = fh.read()
         self.assertIn("progress.meter_behind(values)", src)
@@ -4438,7 +4457,16 @@ class Profiles(unittest.TestCase):
                              capture_output=True, text=True).stdout
         self.assertIn("--set 'USE=oha-rates smoke' --set 'REPEATS=2'", out)
         shown = subprocess.run(["make", "-s", "show", "USE=all-meters"], cwd=ROOT, capture_output=True, text=True).stdout
-        self.assertIn("METERS=scaphandre psys tc66", shown)
+        self.assertRegex(shown, r"METERS\s+scaphandre psys tc66\s+piece all-meters")    # the value and where it is from
+        d = tempfile.mkdtemp()
+        saved = os.path.join(d, "mine.config")
+        subprocess.run(["make", "-s", "show", "USE=all-meters", f"SAVE={saved}"], cwd=ROOT, capture_output=True)
+        with open(saved) as fh:
+            self.assertIn("METERS=scaphandre psys tc66", fh.read())                   # SAVE keeps it as a campaign
+        again = subprocess.run(["make", "-s", "show", "USE=all-meters", f"SAVE={saved}"], cwd=ROOT, capture_output=True,
+                               text=True)
+        self.assertNotEqual(again.returncode, 0)                                          # never overwritten
+        shutil.rmtree(d)
 
     def test_script_uses_custom_config_without_config(self):
         src = open(os.path.join(ROOT, "scripts", "run_benchmarks.sh")).read()

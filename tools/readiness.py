@@ -143,6 +143,17 @@ def cpu_speed_problem(setting):
     return ""
 
 
+def write_status(args, text):
+    """The latest reasons in one line, for the terminal view (--status-file); never fails the gate."""
+    if not getattr(args, "status_file", None):
+        return
+    try:
+        with open(args.status_file, "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+    except OSError:
+        pass
+
+
 def wait(args):
     t0 = time.monotonic()
     busy, total = run_metadata.cpu_times()
@@ -155,6 +166,7 @@ def wait(args):
     while True:
         time.sleep(args.check_every)
         prev, fails = check_once(prev, args)
+        write_status(args, "; ".join(fails))
         passes = 0 if fails else passes + 1
         elapsed = time.monotonic() - t0
         if passes >= args.consecutive and elapsed >= args.min_wait:
@@ -162,6 +174,7 @@ def wait(args):
         on_battery = ON_BATTERY_REASON in fails
         if on_battery and getattr(args, "on_battery", "wait") == "stop":
             print("[READY] the laptop is on battery (ON_BATTERY=stop). Stopping.", flush=True)
+            write_status(args, "the laptop is on battery (ON_BATTERY=stop)")
             sys.exit(2)
         # On battery with ON_BATTERY=wait, never measure: READY_ON_TIMEOUT does not apply
         if elapsed >= args.max_wait and fails and not on_battery:
@@ -169,6 +182,7 @@ def wait(args):
                 return round(elapsed, 1), "no: " + "; ".join(fails)
             if args.on_timeout == "stop":
                 print(f"[READY] not ready after {elapsed:.0f}s: {'; '.join(fails)}. Stopping.", flush=True)
+                write_status(args, f"still not ready after {elapsed:.0f} s (READY_ON_TIMEOUT=stop): {'; '.join(fails)}")
                 sys.exit(2)
             if not timed_out:
                 timed_out = True
@@ -245,6 +259,7 @@ def main():
     w.add_argument("--max-wait", type=float, default=300)
     w.add_argument("--on-timeout", choices=["wait", "stop", "measure"], default="wait")
     w.add_argument("--on-battery", choices=["wait", "stop", "ignore"], default="wait")
+    w.add_argument("--status-file", default=None, help="Write the current reasons here after each check")
     w.add_argument("--cpu-speed", default="auto", help="auto, off, or a speed in MHz (see CPU speed above)")
     args = ap.parse_args()
 

@@ -783,6 +783,90 @@ def profiles_text():
     return "\n".join(out) + "\n"
 
 
+# What a piece is about, from the first of its keys found here (make profiles groups them)
+PIECE_KINDS = [("Load", ("LOAD_TOOL", "HTTP_RATES", "HTTP_SECONDS", "HTTP_CONNECTIONS", "HTTP_MAX_WORKERS",
+                         "HTTP_CONNECTION")),
+               ("Meters", ("METERS", "TC66_PORT", "SCAPH_STEP_MS")),
+               ("Machines", ("CLIENT", "SSH_KEY", "SERVER_HOST", "LINK")),
+               ("Size", ("REPEATS", "HTTP_REQUESTS", "IDLE_SECONDS", "WARMUP_SECONDS"))]
+
+
+def piece_kind(settings):
+    if "REPEATS" in settings:                  # a piece that sets the repeats is about the size of the run
+        return "Size"
+    for kind, keys in PIECE_KINDS:
+        if any(k in settings for k in keys):
+            return kind
+    return "Other"
+
+
+def profiles_rows():
+    """[(kind, name, what it is for, {key: value})] of every piece in configs/profiles/, grouped by kind."""
+    out = []
+    for name in profile_names():
+        with open(profile_file(name), encoding="utf-8") as fh:
+            text = fh.read()
+        about = next((ln.lstrip("# ").strip() for ln in text.splitlines() if ln.startswith("#") and ln.strip("# ")), "")
+        settings = read_profile(name)
+        out.append((piece_kind(settings), name, about, settings))
+    order = [k for k, _ in PIECE_KINDS] + ["Other"]
+    return sorted(out, key=lambda r: (order.index(r[0]), r[1]))
+
+
+# Short names of the DOCS_LAYOUT sections, for make show
+SECTION_NAMES = {"Readiness check before every run, and the conditions during its load": "Readiness",
+                 "Machine settings": "Machine", "Load and energy measurement": "Load and meters",
+                 "Client machine": "Client machine", "WebSocket workloads": "WebSocket",
+                 "Echo workloads": "Echo"}
+
+
+def explain(path, settings=""):
+    """[(group, key, value, where it comes from)] of every setting the run would use: 'SET (command line)', 'file',
+    'piece <name>', 'machine <name>' or 'default'. Raises ConfigError and OSError as load() does."""
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    pairs = split_settings(settings) if settings and settings.strip() else []
+    from_set = {k for k, _ in pairs}
+    file_seen, _ = _read(text)
+    merged = with_settings(text, pairs) if pairs else text
+    merged_seen, _ = _read(merged)
+    pieces = merged_seen["USE"][1].split() if "USE" in merged_seen else []
+    from_piece = {}
+    for name in pieces:
+        for k in read_profile(name, path):
+            from_piece[k] = name
+    cfg, machine_path = load(path, settings)
+    machine_keys = {}
+    if machine_path:
+        try:
+            with open(machine_path, encoding="utf-8") as fh:
+                machine_keys, _ = _read(fh.read(), allowed=MACHINE_KEYS)
+        except OSError:
+            pass
+    machine_name = os.path.basename(machine_path)[:-7] if machine_path.endswith(".config") else machine_path
+    group_of, order = {}, []
+    for title, keys in DOCS_LAYOUT:
+        short = SECTION_NAMES.get(title.split(" (")[0], title.split(" (")[0])
+        for k in keys:
+            group_of[k] = short
+            order.append(k)
+    order += [k for k in SCHEMA if k not in order]
+    rows = []
+    for k in order:
+        if k in from_set:
+            where = "SET (command line)"
+        elif k in file_seen:
+            where = "file"
+        elif k in from_piece:
+            where = f"piece {from_piece[k]}"
+        elif k in machine_keys:
+            where = f"machine {machine_name}"
+        else:
+            where = "default"
+        rows.append((group_of.get(k, "Other"), k, cfg[k], where))
+    return rows
+
+
 def machine_file(machine, config_path):
     """The profile file MACHINE refers to ("" for none). BENCH_MACHINE_FILE (set when resuming) wins:
     a resumed measurement uses the copy kept in its results folder."""

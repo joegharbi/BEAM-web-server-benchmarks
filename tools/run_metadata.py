@@ -136,10 +136,11 @@ def cpu_microcode():
 
 
 def firewall(ufw_conf="/etc/ufw/ufw.conf"):
-    """ufw on | ufw off | none found. Even when it lets the local traffic through, every packet passes its rules."""
+    """ufw on | ufw off | none found | unknown (cannot read). Even when it lets the local traffic through, every packet
+    passes its rules."""
     text = _read(ufw_conf)
     if text is None:
-        return "none found"
+        return "unknown (cannot read)" if os.path.exists(ufw_conf) else "none found"
     on = any(ln.strip().replace(" ", "").lower() == "enabled=yes" for ln in text.splitlines())
     return "ufw on" if on else "ufw off"
 
@@ -150,8 +151,10 @@ def docker_userland_proxy(daemon_json="/etc/docker/daemon.json"):
     try:
         with open(daemon_json, encoding="utf-8") as fh:
             value = json.load(fh).get("userland-proxy", True)
-    except (OSError, ValueError):
-        return "on (default)"
+    except FileNotFoundError:
+        return "on (default)"                   # no daemon.json: Docker's default
+    except (OSError, ValueError, AttributeError):
+        return "unknown (cannot read daemon.json)"
     return "on" if value else "off"
 
 
@@ -484,10 +487,14 @@ def throttle_counters():
 
 
 def cpu_times():
-    """(busy, total) jiffies of all CPUs from /proc/stat; busy excludes idle and iowait."""
-    fields = (_read("/proc/stat") or "").splitlines()[0].split()[1:]
-    vals = [int(x) for x in fields]
-    idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+    """(busy, total) jiffies of all CPUs from /proc/stat; busy excludes idle and iowait. (0, 0) when /proc/stat
+    cannot be read (some sandboxed machines): the totals then never grow, so every CPU-use check says "unknown"."""
+    try:
+        fields = (_read("/proc/stat") or "").splitlines()[0].split()[1:]
+        vals = [int(x) for x in fields]
+        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+    except (IndexError, ValueError):
+        return 0, 0
     total = sum(vals[:8])   # guest time is already counted in user/nice
     return total - idle, total
 

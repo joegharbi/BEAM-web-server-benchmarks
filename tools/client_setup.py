@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -51,6 +52,8 @@ def tool_on_client(target, key, root, tool):
 def prepare(results_dir, target, key, tool, server_host="auto", link="auto", wifi="unchanged"):
     """The three checks; returns the network dict as saved in network.json."""
     key = key or None
+    if not shutil.which("ssh"):
+        raise SystemExit("ssh is not installed on this machine (Debian/Ubuntu: sudo apt install openssh-client)")
     try:
         net = network_check.check(target, key)
     except RuntimeError as e:

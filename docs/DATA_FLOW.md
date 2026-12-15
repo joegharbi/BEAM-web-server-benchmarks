@@ -66,8 +66,11 @@ file named here is in this repository; nothing in this guide is a plan, it descr
       `manifest.jsonl` (`tools/results_index.py`).
 3. **`tools/measure_failure.py`**: how a run ends when it cannot be measured (exit codes the run script reads);
    failures go to `failures.csv`, the campaign continues.
-4. **`tools/progress.py`** prints the progress panel; `timing.tsv` and `progress.txt` record what is done, so
-   `make resume` continues an interrupted campaign where it stopped.
+4. **`tools/progress.py`** reads the state of a results folder (plan, time left, quality checks); `timing.tsv`
+   and `progress.txt` record what is done, so `make resume` continues an interrupted campaign where it stopped.
+   **`tools/ui.py`** draws the terminal from that folder: the box at the start, one row per measurement with
+   the footer (`ui.py live`, started by the run; `make watch` from another terminal), and the end table. The run
+   script writes every detail to the log and only short lines to the terminal.
 
 ## C. Finish (once per campaign)
 

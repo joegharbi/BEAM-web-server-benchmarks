@@ -20,6 +20,7 @@ command lines as before. The steps of measure():
 import argparse
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -235,15 +236,33 @@ def main(script, workload_name, description):
     measure(args, workload)
 
 
+def _output(cmd):
+    """The output of a command, or "" when it is not there (a minimal machine may lack ss)."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def port_listening(host_port):
+    """True when something listens on the port: ss when the machine has it, else a connection attempt."""
+    if shutil.which("ss"):
+        return f":{host_port} " in _output(["ss", "-ltn"])
+    import socket
+    with socket.socket() as sock:
+        sock.settimeout(1)
+        return sock.connect_ex(("127.0.0.1", int(host_port))) == 0
+
+
 def port_in_use(host_port):
     """Stop before anything starts when the port is taken (and say by whom)."""
-    if f":{host_port} " not in subprocess.run(["ss", "-ltn"], capture_output=True, text=True).stdout:
+    if not port_listening(host_port):
         return
     logger.error(f"[ERROR] Port {host_port} is already in use. Please stop the process or container using it before running the benchmark.")
-    users = subprocess.run(["ss", "-ltnp"], capture_output=True, text=True).stdout
+    users = _output(["ss", "-ltnp"])
     logger.error("[INFO] The following processes are using port %s:\n%s", host_port,
-                 '\n'.join(line for line in users.splitlines() if f":{host_port} " in line))
-    containers = subprocess.run(["docker", "ps", "--filter", f"publish={host_port}"], capture_output=True, text=True).stdout
+                 '\n'.join(line for line in users.splitlines() if f":{host_port} " in line) or "(unknown)")
+    containers = _output(["docker", "ps", "--filter", f"publish={host_port}"])
     logger.error("[INFO] Docker containers using this port:\n%s", containers)
     measure_failure.fail(f"port {host_port} already in use")
 

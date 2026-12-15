@@ -6,7 +6,9 @@ order, and SET wins over them:
     make show USE="oha-rates all-meters smoke" SET="SERVERS=st-erlang-pure-29-1-1"   # the settings, nothing measured
     make run  USE="oha-rates all-meters smoke" SET="SERVERS=st-erlang-pure-29-1-1"
 
-Save the output of `make show` as a file of your own to keep a campaign. A campaign file can also start with
+`make show` prints every setting with where it comes from (SET, the file, a piece, the machine, the default);
+`make show ... SAVE=campaigns/my.config` saves the merged settings as a file of your own to keep a campaign
+(it never overwrites a file). A campaign file can also start with
 `USE=...` and add its own lines (they win over the pieces).
 
 Every server is measured twice, as built and as `<server>-nobw` (BEAM scheduler busy-waiting off:
@@ -85,4 +87,4 @@ The WebSocket part is the same in both (the published WebSocket workloads).
 Estimates from the pilot (about 67 s per measurement on top of the load itself, about 800 requests
 per second) and the WebSocket runs of May 2026 (about 400 s of load per server and pass).
 Before a part: at least 5 GB free on the disk. After a part: copy its results folder to a backup.
-`make status` shows the progress from any terminal.
+`make watch` shows the live view from any terminal (also over SSH), `make status` one look at the progress.
