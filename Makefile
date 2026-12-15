@@ -336,40 +336,11 @@ NC=\033[0m
 
 # Removed: concise-help
 
-help:  ## The main commands; make help <topic> explains one topic, setting or plugin (make help ssh, METERS, oha)
+help:  ## How it all fits together and the main commands; make help <topic | SETTING | plugin> explains one
 ifneq ($(strip $(TOPIC)),)
 	@$(PY) tools/ui.py topic "$(TOPIC)"
 else
-	@printf "${BOLD}WSEB${NC} · energy and performance of web servers\n"
-	@printf "\n${CYAN}Start here${NC}\n"
-	@printf "  %-38s %s\n" "make help map" "how it all fits together (read first)"
-	@printf "  %-38s %s\n" "make init" "set up once: Python, images, checks"
-	@printf "  %-38s %s\n" "make run USE=size/quick SET=SERVERS=x" "a first short measurement (minutes)"
-	@printf "\n${CYAN}Measure${NC}\n"
-	@printf "  %-38s %s\n" "make run CONFIG=<file>" "measure a campaign (campaigns/)"
-	@printf "  %-38s %s\n" "make run ... USE=\"a b\" SET=\"K=V\"" "add ready-made pieces, change settings"
-	@printf "  %-38s %s\n" "make new [FROM=<file>]" "build your own file, step by step"
-	@printf "  %-38s %s\n" "make show CONFIG=<file> ..." "the settings it would use, and why"
-	@printf "  %-38s %s\n" "make profiles" "machine profiles and ready-made pieces"
-	@printf "  %-38s %s\n" "make resume [RESUME=results/<f>]" "continue a stopped measurement"
-	@printf "  %-38s %s\n" "make reproduce FROM=results/<f>" "measure an earlier one again"
-	@printf "\n${CYAN}While it runs${NC}\n"
-	@printf "  %-38s %s\n" "make watch" "the live view (any terminal, SSH)"
-	@printf "  %-38s %s\n" "make status" "one look at the progress"
-	@printf "  %-38s %s\n" "Ctrl-C" "asks first; y stops, settings put back"
-	@printf "\n${CYAN}Results${NC}\n"
-	@printf "  %-38s %s\n" "make index" "every measurement in results/"
-	@printf "  %-38s %s\n" "python3 tools/compare_campaigns.py" "compare two results folders"
-	@printf "  %-38s %s\n" "make graph" "the graph window"
-	@printf "\n${CYAN}Servers and upkeep${NC}\n"
-	@printf "  %-38s %s\n" "make build" "build every server image"
-	@printf "  %-38s %s\n" "make test" "build, then check every server answers"
-	@printf "  %-38s %s\n" "make tidy" "free disk space (asks first)"
-	@printf "\n${CYAN}More help${NC}\n"
-	@printf "  %-38s %s\n" "make help <topic>" "map start measure load meters ssh"
-	@printf "  %-38s %s\n" "" "deploy machine pieces running results"
-	@printf "  %-38s %s\n" "make help METERS" "one setting; make help oha: one plugin"
-	@printf "  %-38s %s\n" "make help-all" "every command"
+	@$(PY) tools/ui.py overview
 endif
 
 help-all:  ## Every command, with what it does (read from this Makefile)

@@ -24,6 +24,7 @@ import glob
 import json
 import os
 import shlex
+import re
 import shutil
 import signal
 import statistics
@@ -1195,11 +1196,13 @@ def _fill_plugins(text):
     return text
 
 
-def _map_lines(w, rows):
-    """Text on the left, the help to read on the right; the text folds under itself when the terminal is narrow."""
+def _map_lines(w, rows, align_with=None):
+    """Text on the left, the help to read on the right; the text folds under itself when the terminal is narrow.
+    align_with: the rows of every block that shares the right-hand column."""
     ascii_only = not unicode_ok(w.c.file if w.c is not None else sys.stdout)
-    right = max(len(m) for _, m in rows)
-    left = max(20, min(max(len(t) for t, _ in rows) + 2, w.width - right - 4))
+    every = align_with or rows
+    right = max(len(m) for _, m in every)
+    left = max(20, min(max(len(t) for t, _ in every) + 2, w.width - right - 4))
     for text, more in rows:
         if ascii_only:
             text = text.translate(ASCII_MAP)
@@ -1207,7 +1210,8 @@ def _map_lines(w, rows):
         while len(lines[-1]) > left:                      # fold at a space, under the line's own indent
             cut = lines[-1].rfind(" ", 0, left)
             cut = cut if cut > len(lines[-1]) - len(lines[-1].lstrip()) else left
-            pad = " " * (len(text) - len(text.lstrip()) + 2)
+            col = re.match(r"\S+\s{2,}", text)                # "folder/   what": under the what
+            pad = " " * (col.end() if col else len(text) - len(text.lstrip()) + 2)
             lines[-1:] = [lines[-1][:cut], pad + lines[-1][cut:].lstrip()]
         for i, line in enumerate(lines):
             tail = more if i == len(lines) - 1 else ""
@@ -1216,6 +1220,40 @@ def _map_lines(w, rows):
             else:
                 w.c.print(Text.assemble("  ", (f"{line:<{left}}", ""), "  ", (tail, "dim cyan")), no_wrap=True,
                           overflow="ignore", crop=False)
+
+
+def _map_parts(w, t):
+    """The flow of a measurement and the folders (the map topic), each line with the help that explains it."""
+    flow = [("   " * d + _fill_plugins(text), more) for d, text, more in t["flow"]]
+    folders = [(f"{path:<18}{_fill_plugins(what)}", more) for path, what, more in t["folders"]]
+    both = flow + folders                                  # one right-hand column for the two blocks
+    w.section("A measurement, from start to end")
+    _map_lines(w, flow, both)
+    w.section("Where things live")
+    _map_lines(w, folders, both)
+
+
+def overview(console=None):
+    """make help: what the framework does, how a measurement goes, where things live, the main commands, and where
+    to read more. Everything is read from the topics, the plugins and the folders."""
+    import help_topics
+    w = Writer(console)
+    w.title("WSEB", "energy and performance of web servers")
+    w.blank()
+    w.para("A measurement starts each server, sends it a load, and measures the energy of the whole machine and "
+           "the server's share of it. You describe what to measure in a file (or with ready-made pieces); the "
+           "framework makes the machine quiet, measures, and puts the machine back.")
+    _map_parts(w, help_topics.TOPICS["map"])
+    key_w = max(len(c) for _, rows in help_topics.COMMANDS for c, _ in rows) + 2
+    for title, rows in help_topics.COMMANDS:
+        w.section(title)
+        w.pairs(list(rows), key_w=key_w)
+    w.section("More help")
+    w.pairs([("make help <topic>", " ".join(help_topics.TOPICS)),
+             ("make help <SETTING>", "one setting, e.g. make help METERS"),
+             ("make help <plugin>", "one plugin, e.g. make help oha"),
+             ("make help-all", "every command")], key_w=key_w)
+    return 0
 
 
 def topic(word="", console=None):
@@ -1274,11 +1312,7 @@ def topic(word="", console=None):
     w.blank()
     w.para(t["intro"])
     if t.get("flow"):
-        w.section("A measurement, from start to end")
-        _map_lines(w, [("   " * d + _fill_plugins(text), more) for d, text, more in t["flow"]])
-    if t.get("folders"):
-        w.section("Where things live")
-        _map_lines(w, [(f"{path:<18}{_fill_plugins(what)}", more) for path, what, more in t["folders"]])
+        _map_parts(w, t)
     if t.get("steps"):
         w.section("How")
         w.steps(t["steps"])
@@ -1356,6 +1390,7 @@ def main():
     sh.add_argument("--set", dest="settings", action="append", default=[])
     sh.add_argument("--all", action="store_true")
     sub.add_parser("help-all")
+    sub.add_parser("overview")
     tp = sub.add_parser("topic")
     tp.add_argument("word", nargs="?", default="")
     sy = sub.add_parser("say")
@@ -1380,6 +1415,8 @@ def main():
             return show(args.config, " ".join(args.settings), args.all, console)
         elif args.cmd == "help-all":
             return help_all(console=console)
+        elif args.cmd == "overview":
+            return overview(console)
         elif args.cmd == "topic":
             return topic(args.word, console)
         elif args.cmd == "say":

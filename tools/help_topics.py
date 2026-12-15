@@ -42,7 +42,7 @@ TOPICS = {
         title="First steps",
         aliases=("first", "begin", "quickstart", "new"),
         intro="Set up once, try a short measurement, read its results, then measure a whole campaign.",
-        steps=("make help map  how it all fits together: the steps of a measurement, and where things live",
+        steps=("make help  how it all fits together: the steps of a measurement, where things live, the commands",
                "make init  sets up the Python environment, builds the server images and checks the machine",
                "make run USE=size/quick SET=\"SERVERS=st-erlang-pure-29-1-1\"  a first measurement of a few minutes",
                "Read the table at the end; the files are in results/<time>/ (make help results)",
@@ -166,6 +166,29 @@ TOPICS = {
         notes=("Raw logs and metadata.json describe your machine: look before you share a results folder.",),
         see=("running", "meters")),
 }
+
+
+# make help (no topic): the main commands, by what you want to do; (command, what it does)
+COMMANDS = (
+    ("Start here", (("make init", "set up once: Python, server images, checks"),
+                    ("make run USE=size/quick SET=SERVERS=x", "a first short measurement (minutes)"),
+                    ("make new", "build a measurement file of your own, step by step"))),
+    ("Measure", (("make run CONFIG=<file>", "measure a campaign (campaigns/)"),
+                 ("make run ... USE=\"a b\" SET=\"K=V\"", "add ready-made pieces, change settings"),
+                 ("make show CONFIG=<file> ...", "the settings it would use, and where each comes from"),
+                 ("make profiles", "the machine profiles and ready-made pieces"),
+                 ("make resume [RESUME=results/<f>]", "continue a stopped measurement"),
+                 ("make reproduce FROM=results/<f>", "measure an earlier one again"))),
+    ("While it runs", (("make watch", "the live view (any terminal, also over SSH)"),
+                       ("make status", "one look at the progress"),
+                       ("Ctrl-C", "asks first; y stops and puts the machine settings back"))),
+    ("Results", (("make index", "every measurement in results/"),
+                 ("python3 tools/compare_campaigns.py", "compare two results folders, server by server"),
+                 ("make graph", "the graph window"))),
+    ("Servers and upkeep", (("make build", "build every server image"),
+                            ("make test", "build, then check every server answers"),
+                            ("make tidy", "free disk space (asks first)"))),
+)
 
 
 def all_names():

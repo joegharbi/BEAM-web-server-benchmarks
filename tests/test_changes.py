@@ -4606,7 +4606,16 @@ class HelpTopics(unittest.TestCase):
         for path, _, _ in t["folders"]:
             self.assertTrue(os.path.isdir(os.path.join(ROOT, path)) or path == "results/", path)
         overview = subprocess.run(["make", "-s", "help"], cwd=ROOT, capture_output=True, text=True).stdout
-        self.assertIn("make help map", overview)
+        for part in ("A measurement, from start to end", "Where things live", "Start here", "More help"):
+            self.assertIn(part, overview)                                   # make help shows the map itself
+        with open(os.path.join(ROOT, "Makefile")) as fh:
+            makefile = fh.read()
+        for _, rows in help_topics.COMMANDS:                                # every command it names exists
+            for cmd, _ in rows:
+                if cmd.startswith("make "):
+                    self.assertRegex(makefile, rf"(?m)^{re.escape(cmd.split()[1])}:", cmd)
+                elif cmd.startswith("python3 "):
+                    self.assertTrue(os.path.exists(os.path.join(ROOT, cmd.split()[1])), cmd)
 
     def test_plain_text_and_make(self):
         self.assertIn("ssh-copy-id", self.page("ssh", plain=True))

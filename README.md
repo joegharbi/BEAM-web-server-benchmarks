@@ -36,7 +36,7 @@ Verify: `make check-tools`
 ## Quick Start
 
 ```bash
-make help map                                               # how it all fits together, with where to read more
+make help                                                   # how it all fits together, and the main commands
 make init                                                   # once: Python environment, server images, checks
 make run USE=size/quick SET="SERVERS=st-erlang-pure-29-1-1"   # a first measurement of a few minutes
 make run CONFIG=campaigns/paper/static.config               # a whole campaign (campaigns/README.md)
@@ -44,7 +44,7 @@ make new                                                    # a measurement file
 make graph                                                  # the graph window
 ```
 
-`make help` lists the main commands. `make help <topic>` explains one subject with its steps, plugins,
+`make help` shows how a measurement goes from start to end, where things live and the main commands, each with the help to read next. `make help <topic>` explains one subject with its steps, plugins,
 settings and examples: `map` (the whole picture: the steps of a measurement and where things live), `start`, `measure`, `load`, `meters`, `ssh` (a second machine), `deploy`, `machine`,
 `pieces`, `running`, `results`. It also explains one setting (`make help METERS`) or one plugin
 (`make help oha`). `make profiles` lists the machine profiles and the ready-made pieces of settings.
