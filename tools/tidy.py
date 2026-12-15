@@ -10,7 +10,7 @@ Groups (results are never touched):
   native copies        .cache/native/ copies whose image is gone or was rebuilt (never used again)
   empty/abandoned      result folders with no file, or marked abandoned (started again from zero)
 
-  python3 tools/tidy.py            list, then ask per group (needs a terminal; else only lists)
+  python3 tools/tidy.py            list with what each group frees, then ask per group (needs a terminal; else only lists)
   python3 tools/tidy.py --dry-run  only list
   python3 tools/tidy.py --yes      delete every listed group without asking
 """
@@ -52,7 +52,7 @@ def old_server_images(images, folders):
 
 
 def _gb(n):
-    return f"{n / 1e9:.1f} GB"
+    return f"{n / 1e9:.1f} GB" if n >= 1e9 or n == 0 else f"{n / 1e6:.0f} MB"
 
 
 def _parse_size(text):
@@ -88,35 +88,53 @@ def remove_result_folder(folder, results_dir="results"):
     shutil.rmtree(real)
 
 
+def unique_sizes():
+    """{image id (12 characters) and repository: bytes only that image uses}: what deleting it frees (Docker's
+    UNIQUE SIZE; the layers it shares with other images stay)."""
+    import json
+    out = {}
+    try:
+        images = json.loads(_run(["docker", "system", "df", "-v", "--format", "{{json .Images}}"]) or "[]")
+    except ValueError:
+        return out
+    for im in images or []:
+        size = _parse_size(im.get("UniqueSize", ""))
+        out[im.get("ID", "").removeprefix("sha256:")[:12]] = size
+        if im.get("Repository") not in (None, "", "<none>"):
+            out[im["Repository"]] = size
+    return out
+
+
 def groups():
-    """[(title, [lines], size text, delete function)] for every group that has something."""
+    """[(title, [lines], bytes it frees (about), note, delete function)] for every group that has something."""
     out = []
     images = [l.split("\t") for l in _run(["docker", "images", "--format", "{{.Repository}}\t{{.Size}}"]).splitlines() if "\t" in l]
-    sizes = {n: s for n, s in images}
+    unique = unique_sizes() if images else {}
     old = old_server_images([n for n, _ in images], server_folders())
     if old:
         out.append(("old server images (no folder in benchmarks/; may belong to another WSEB checkout)",
-                    [f"{n}  ({sizes.get(n, '?')})" for n in old], "shares layers, so less than the sum",
-                    lambda: _run(["docker", "rmi"] + old)))
+                    [f"{n}  (frees {_gb(unique.get(n, 0))})" for n in old], sum(unique.get(n, 0) for n in old),
+                    "layers they share with other images stay", lambda: _run(["docker", "rmi"] + old)))
     dangling = _run(["docker", "images", "-q", "-f", "dangling=true"]).split()
     if dangling:
-        out.append(("unused image layers (dangling images)", [f"{len(dangling)} image(s)"], "",
-                    lambda: _run(["docker", "image", "prune", "-f"])))
+        out.append(("unused image layers (dangling images)", [f"{len(dangling)} image(s)"],
+                    sum(unique.get(i[:12], 0) for i in dangling), "", lambda: _run(["docker", "image", "prune", "-f"])))
     for line in _run(["docker", "system", "df", "--format", "{{.Type}}\t{{.Reclaimable}}"]).splitlines():
         kind, _, reclaim = line.partition("\t")
-        if kind == "Build Cache" and _parse_size(reclaim.split(" ")[0]) > 0:
-            out.append(("Docker build cache", [reclaim], "", lambda: _run(["docker", "builder", "prune", "-f"])))
+        size = _parse_size(reclaim.split(" ")[0])
+        if kind == "Build Cache" and size > 0:
+            out.append(("Docker build cache", ["the stored steps of earlier builds"], size,
+                        "builds are slower once, then as before", lambda: _run(["docker", "builder", "prune", "-f"])))
     stale = native_server.stale_copies()
     if stale:
         out.append(("native copies that can never be used again",
-                    [f"{os.path.basename(f)}  ({_gb(b)}; {why})" for f, b, why in stale], _gb(sum(b for _, b, _ in stale)),
-                    lambda: [native_server.remove_copy(f) for f, _, _ in stale]))
+                    [f"{os.path.basename(f)}  ({_gb(b)}; {why})" for f, b, why in stale], sum(b for _, b, _ in stale),
+                    "", lambda: [native_server.remove_copy(f) for f, _, _ in stale]))
     results = empty_or_abandoned_results()
     if results:
         out.append(("empty or abandoned result folders (finished results are never listed)",
                     [f"{f}  ({why}{', ' + _gb(b) if b else ''})" for f, b, why in results],
-                    _gb(sum(b for _, b, _ in results)),
-                    lambda: [remove_result_folder(f) for f, _, _ in results]))
+                    sum(b for _, b, _ in results), "", lambda: [remove_result_folder(f) for f, _, _ in results]))
     return out
 
 
@@ -139,15 +157,18 @@ def main():
     if not found:
         print(f"Nothing to tidy. Free disk space: {_gb(before)}")
         return
-    print(f"Free disk space: {_gb(before)}. Can be deleted (results are never touched):\n")
+    total = sum(g[2] for g in found)
+    print(f"Free disk space: {_gb(before)}. About {_gb(total)} can be freed (results are never touched):\n")
     interactive = not args.dry_run and not args.yes and os.path.exists("/dev/tty")
-    for title, lines, size, delete in found:
-        print(f"* {title}" + (f": {size}" if size else ""))
+    for title, lines, size, note, delete in found:
+        print(f"* {title}")
         for line in lines[:30]:
             print(f"    {line}")
         if len(lines) > 30:
             print(f"    ... and {len(lines) - 30} more")
+        print(f"  Frees about {_gb(size)}" + (f" ({note})" if note else ""))
         if args.dry_run:
+            print()
             continue
         if args.yes or (interactive and ask("  Delete these? [y/N]")):
             delete()
@@ -156,8 +177,8 @@ def main():
             print("  kept")
         print()
     if not args.dry_run:
-        print(f"Free disk space now: {_gb(shutil.disk_usage('.').free)} (was {_gb(before)})")
-
+        now = shutil.disk_usage(".").free
+        print(f"Freed {_gb(max(0, now - before))}. Free disk space now: {_gb(now)} (was {_gb(before)})")
 
 if __name__ == "__main__":
     main()

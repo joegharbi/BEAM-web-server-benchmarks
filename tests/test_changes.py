@@ -2648,6 +2648,40 @@ class Tidy(unittest.TestCase):
             tidy.remove_result_folder("/tmp", results_dir=d)
         shutil.rmtree(d)
 
+    def test_says_how_much_each_group_frees_before_asking(self):
+        import io
+        import json
+        import tidy
+        from contextlib import redirect_stdout
+        from unittest import mock
+        answers = {
+            ("docker", "images", "--format"): "st-gone-1\t200MB\nst-erlang-pure-29-1-1\t150MB",
+            ("docker", "system", "df", "-v"): json.dumps([
+                {"ID": "sha256:aaaaaaaaaaaa1", "Repository": "st-gone-1", "UniqueSize": "120MB"},
+                {"ID": "sha256:bbbbbbbbbbbb2", "Repository": "<none>", "UniqueSize": "300MB"},
+                {"ID": "sha256:cccccccccccc3", "Repository": "<none>", "UniqueSize": "80MB"}]),
+            ("docker", "images", "-q"): "bbbbbbbbbbbb\ncccccccccccc",
+            ("docker", "system", "df", "--format"): "Images\t1GB (10%)\nBuild Cache\t559.5MB",
+        }
+        def run(cmd):
+            for key, out in answers.items():
+                if tuple(cmd[:len(key)]) == key:
+                    return out
+            return ""
+        with mock.patch.object(tidy, "_run", run), \
+                mock.patch.object(tidy, "server_folders", lambda: {"st-erlang-pure-29-1-1"}), \
+                mock.patch.object(tidy.native_server, "stale_copies", lambda: []), \
+                mock.patch.object(tidy, "empty_or_abandoned_results", lambda: []), \
+                mock.patch.object(sys, "argv", ["tidy.py", "--dry-run"]):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                tidy.main()
+        text = out.getvalue()
+        self.assertIn("About 1.1 GB can be freed", text)                  # 120 + 380 + 559.5 MB, before any question
+        self.assertIn("Frees about 120 MB", text)                         # the old image: what only it uses
+        self.assertIn("Frees about 380 MB", text)                         # the two dangling images
+        self.assertIn("Frees about 560 MB", text)                         # the build cache
+
     def test_old_server_images(self):
         import tidy
         folders = {"st-erlang-cowboy-29-1-1", "dy-gleam-pure-1-19-0"}
