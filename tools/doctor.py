@@ -117,6 +117,23 @@ def chosen_plugins(cfg):
     return out
 
 
+def other_meters(cfg):
+    """[(name, "yes"|"maybe"|"no", reason)] for each selectable meter these settings do not use: information only."""
+    chosen = set(cfg["METERS"].split())
+    out = []
+    for name in plugins.selectable("meter"):
+        if name in chosen:
+            continue
+        try:
+            rows = plugins.check("meter", name, cfg)
+        except Exception as e:                         # a broken plugin must not break the doctor
+            rows = [("fail", f"its check failed: {e}", "")]
+        bad = [what for state, what, _ in rows if state == "fail"]
+        doubt = [what for state, what, _ in rows if state == "warn"]
+        out.append((name, "no" if bad else "maybe" if doubt else "yes", "; ".join(bad or doubt)))
+    return out
+
+
 def show(w, rows):
     for state, what, fix in rows:
         ui.say(w.c, state, what)
@@ -176,6 +193,13 @@ def doctor(config, settings="", console=None):
         states += [r[0] for r in rows]
     if cfg["CLIENT"] != "local":
         ui.say(w.c, "info", f"the load tool ({cfg['LOAD_TOOL']}) runs on the client: checked there when the run starts")
+
+    others = other_meters(cfg)
+    if others:
+        w.section("Other meters", "not chosen, so not counted; METERS=... adds one")
+        for name, ready, reason in others:
+            ui.say(w.c, "info", f"{name}: " + {"yes": "would work", "maybe": f"might work ({reason})",
+                                              "no": f"not ready ({reason})"}[ready])
 
     fails, warns = states.count("fail"), states.count("warn")
     w.blank()

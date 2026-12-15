@@ -4781,6 +4781,18 @@ class Doctor(unittest.TestCase):
                     if row[0] == "fail":
                         self.assertTrue(row[2], f"{kind}/{card.key}: a failing check must say what to do")
 
+    def test_other_meters_are_shown_but_not_counted(self):
+        r = self.run_doctor("campaigns/custom.config", "--set", "METERS=scaphandre TC66_PORT=/dev/nope")
+        self.assertIn("Other meters", r.stdout)
+        self.assertIn("tc66: not ready (nothing on /dev/nope", r.stdout)       # its own check, shown as info
+        self.assertNotIn("tc66 (METERS)", r.stdout)
+        tail = r.stdout.strip().splitlines()[-1]
+        self.assertNotIn("tc66", tail)                                          # not counted in the verdict
+        import doctor
+        names = [n for n, _, _ in doctor.other_meters({"METERS": "scaphandre", "TC66_PORT": "/dev/nope"})]
+        self.assertNotIn("scaphandre", names)
+        self.assertIn("tc66", names)
+
     def test_bad_settings_stop_with_the_reason(self):
         r = self.run_doctor("campaigns/custom.config", "--set", "METERS=scaphandre tc6")
         self.assertEqual(r.returncode, 1)
