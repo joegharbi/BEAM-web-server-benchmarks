@@ -6,6 +6,8 @@
   deploy/    where the server runs:        container (Docker), native (DEPLOY)
   workload/  what load the server gets:    http, websocket, echo (MEASURE)
 
+`make new-plugin KIND=<kind> NAME=<name>` writes one, ready to fill in (tools/new_plugin.py).
+
 A new plugin is one file with a class `Plugin` that has the methods of the base class in its folder's __init__.py,
 and four plain facts at the top of the class for `make help` and the config checks (catalog() below reads them
 from the file without importing it, so they work on a machine where the plugin itself could not run):

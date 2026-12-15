@@ -4677,6 +4677,51 @@ class HelpTopics(unittest.TestCase):
             self.assertIn(name, overview)
 
 
+class PluginContract(unittest.TestCase):
+    """Every plugin keeps its contract: a complete card, every method its base class asks for; make new-plugin
+    writes a file that is found at once and says what is still to do."""
+
+    def test_every_plugin_keeps_its_contract(self):
+        import bench_config
+        import new_plugin
+        import plugins
+        for kind in plugins.KINDS:
+            bases = new_plugin.base_classes(kind)
+            for card in plugins.catalog(kind):
+                where = f"tools/plugins/{kind}/{card.module}.py"
+                self.assertEqual(card.problems, [], where)
+                self.assertNotIn("TODO", card.about + card.usage + " ".join(card.needs), where)
+                for key in card.settings:
+                    self.assertIn(key, bench_config.SCHEMA, f"{where}: setting {key}")
+                cls = plugins.plugin_class(kind, card.key)
+                base = next(b for b in bases.values() if issubclass(cls, b))
+                for name, _, _, _, must in new_plugin._methods(base):
+                    if must and card.selectable:
+                        self.assertIsNot(getattr(cls, name), getattr(base, name), f"{where}: {name}()")
+
+    def test_new_plugin_is_found_at_once(self):
+        path = os.path.join(ROOT, "tools", "plugins", "meter", "test_wattmeter_x.py")
+        try:
+            r = subprocess.run([PY, "tools/new_plugin.py", "meter", "test-wattmeter-x", "--base", "SideMeter"],
+                               cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("for_run, fields", r.stdout)                         # what is still to write
+            import plugins
+            card = next(c for c in plugins.catalog("meter") if c.key == "test_wattmeter_x")
+            self.assertIn("TODO", card.about)
+            page = subprocess.run([PY, "tools/ui.py", "topic", "test_wattmeter_x"], cwd=ROOT, capture_output=True,
+                                  text=True, env={**os.environ, "NO_COLOR": "1"}).stdout
+            self.assertIn("METERS=test_wattmeter_x", page)                    # the name that works in configs
+            again = subprocess.run([PY, "tools/new_plugin.py", "meter", "test-wattmeter-x", "--base", "SideMeter"],
+                                   cwd=ROOT, capture_output=True, text=True)
+            self.assertIn("already", again.stdout)                            # never overwrites
+            r = subprocess.run([PY, "tools/new_plugin.py", "meter", "y"], cwd=ROOT, capture_output=True, text=True)
+            self.assertIn("choose with BASE=", r.stdout)                       # two base classes: it asks
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+
+
 class Doctor(unittest.TestCase):
     """make doctor: settings, machine, server images and every chosen plugin's own check; it changes nothing."""
 

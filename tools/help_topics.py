@@ -35,7 +35,7 @@ TOPICS = {
                  ("tools/plugins/", "the plugins, by kind: {kinds}", "make help <plugin>"),
                  ("results/", "one folder per measurement", "make help results")),
         notes=("A new server, piece, machine profile or plugin is one new file or folder; the help finds it by "
-               "itself.",
+               "itself. make new-plugin KIND=<kind> NAME=<name> writes a plugin file ready to fill in.",
                "make new builds a measurement file of your own, step by step."),
         see=("start", "pieces")),
     "start": dict(
@@ -201,7 +201,7 @@ ALL_GROUPS = (
     ("While it runs", ("watch", "status")),
     ("Results", ("index", "compare", "graph")),
     ("Servers", ("build", "test", "check-health", "clean-port")),
-    ("The framework itself", ("check",)),
+    ("The framework itself", ("check", "new-plugin")),
     ("Disk space and cleaning", ("tidy", "clean-results", "clean-build", "clean-env", "clean-all", "clean-repo",
                                  "clean-benchmarks", "clean-nuclear")),
     ("Older commands (still work; the ones above are the current way)",

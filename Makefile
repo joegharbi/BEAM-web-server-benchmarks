@@ -26,7 +26,7 @@ $(HELP_WORDS):
 	@:
 else
 
-.PHONY: check compare doctor new profiles show watch help help-all install clean-build clean-repo clean-results clean-benchmarks clean-env clean-nuclear build run setup graph validate check-health build-test-run run-single run-single-super-quick clean-all clean-build-run clean-all-build-run test tidy index
+.PHONY: new-plugin check compare doctor new profiles show watch help help-all install clean-build clean-repo clean-results clean-benchmarks clean-env clean-nuclear build run setup graph validate check-health build-test-run run-single run-single-super-quick clean-all clean-build-run clean-all-build-run test tidy index
 
 # --- Colors ---
 GREEN=\033[0;32m
@@ -243,6 +243,9 @@ check: check-env ## The framework's own tests (a few minutes; nothing is measure
 	@if [ -z "$(FORCE)" ] && pgrep -f "scripts/run_benchmarks.sh" >/dev/null; then \
 		printf "${RED}✗${NC} A measurement is running on this machine: the tests start servers and use the CPU, which\n  would disturb its numbers. Run them when it is done (or FORCE=1).\n"; exit 1; fi
 	@srv/bin/python3 -m unittest -q tests.test_changes
+
+new-plugin: ## A new plugin file, ready to fill in: make new-plugin KIND=<loadgen|meter|client|deploy|workload> NAME=<name> [BASE=<class>]
+	@$(PY) tools/new_plugin.py "$(KIND)" "$(NAME)" $(if $(BASE),--base "$(BASE)",)
 
 compare: ## Two measurements side by side, server by server: make compare A=results/<older> B=results/<newer> [TOLERANCE=5] [OUT=file.md]
 	@if [ -z "$(A)" ] || [ -z "$(B)" ]; then echo "Usage: make compare A=results/<older> B=results/<newer> (make index lists them)"; exit 1; fi
