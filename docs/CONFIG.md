@@ -44,7 +44,7 @@ Unit: piece names (kind/name), separated by spaces, or empty
 
 Default: `minimal`
 
-How the machine is prepared: a profile in configs/machine/ (minimal, tolerable, remote, cloud, untouched) orthe path of a profile file. Any machine setting written in the measurement file overrides the profile. none = no profile, only the built-in defaults (which equal minimal).
+How the machine is prepared: a profile in configs/machine/ (make help machine lists them) or the path of a profile file. Any machine setting written in the measurement file overrides the profile. none = no profile, only the built-in defaults (which equal minimal).
 
 Unit: profile name, .config file, or none
 

@@ -6,7 +6,7 @@
 # ===== Machine profile and pieces =====
 # ready-made pieces of settings, stacked in order (configs/pieces/, make profiles); this file wins
 USE=
-# machine profile: minimal | tolerable | remote | cloud | untouched (configs/machine/), a .config file, or none
+# machine profile: cloud | minimal | remote | tolerable | untouched (configs/machine/), a .config file, or none
 MACHINE=minimal
 
 # ===== What to measure =====

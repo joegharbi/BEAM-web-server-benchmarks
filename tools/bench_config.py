@@ -66,7 +66,7 @@ def _meters(v):
 
 
 def _plugin(kind):
-    """One plugin name of this kind (tools/plugins/<kind>/), e.g. LOAD_TOOL: python, oha, k6, ..."""
+    """One plugin name of this kind (tools/plugins/<kind>/), e.g. LOAD_TOOL."""
     def check(v):
         names = plugins.selectable(kind)
         if v not in names:
@@ -174,10 +174,19 @@ def _servers(v):
     return " ".join(out)
 
 
+def machine_profiles():
+    """The machine profiles: the files of configs/machine/, by name."""
+    return sorted(f[:-7] for f in os.listdir(PROFILES_DIR) if f.endswith(".config")) \
+        if os.path.isdir(PROFILES_DIR) else []
+
+
 def _machine(v):
-    if v == "none" or re.fullmatch(r"[A-Za-z0-9_-]+", v) or v.endswith(".config"):
+    known = machine_profiles()
+    if v == "none" or v.endswith(".config") or v in known:
         return v
-    raise ValueError("must be a profile name (minimal, tolerable, untouched), a .config file, or none")
+    near = difflib.get_close_matches(v, known, n=1)
+    raise ValueError((f"is not a machine profile; did you mean {near[0]}? " if near else "is not a machine profile; ")
+                     + f"Profiles: {', '.join(known)} (make help machine), a .config file, or none")
 
 
 def _variants(v):
@@ -314,14 +323,13 @@ SCHEMA = {
              "in .config is a piece file of your own. The saved bench.config of a measurement has every value the\n"
              "pieces gave, so it can be repeated even when a piece changes later."),
     "MACHINE": dict(default="minimal", check=_machine, unit="profile name, .config file, or none",
-        help="How the machine is prepared: a profile in configs/machine/ (minimal, tolerable, remote, cloud,\n"
-             "untouched) or"
+        help="How the machine is prepared: a profile in configs/machine/ (make help machine lists them) or\n"
              "the path of a profile file. Any machine setting written in the measurement file overrides the\n"
              "profile. none = no profile, only the built-in defaults (which equal minimal)."),
 
     # --- What to measure ---
     "MEASURE": dict(default=" ".join(MEASUREMENT_KINDS), check=_list(_kind, "measurement kind"),
-        unit="kinds, separated by spaces: static dynamic websocket concurrency payload echo",
+        unit="kinds, separated by spaces: " + " ".join(MEASUREMENT_KINDS),
         help="Which kinds of measurement to run. static/dynamic: HTTP load levels (HTTP_REQUESTS) on the\n"
              "static and dynamic HTTP servers; websocket: burst and stream tests; concurrency and payload:\n"
              "the WebSocket client-count and message-size sweeps; echo: the TCP echo tests (ECHO_*) on the\n"
@@ -727,7 +735,8 @@ def parse(text, machine_text=""):
         errors.append("CLIENT is still the example address: give your client, e.g. "
                       "SET=\"CLIENT=ssh:you@192.168.1.20\"")
     if not errors and cfg["CLIENT"] != "local" and cfg["LOAD_TOOL"] == "python":
-        errors.append(f"CLIENT={cfg['CLIENT']} needs a load tool (LOAD_TOOL=oha, k6, ...): the python client runs "
+        tools = ", ".join(n for n in plugins.selectable("loadgen") if n != "python")
+        errors.append(f"CLIENT={cfg['CLIENT']} needs a load tool (LOAD_TOOL={tools}): the python client runs "
                       "inside the measuring program on this machine")
     if errors:
         raise ConfigError("\n".join(errors))
@@ -982,8 +991,8 @@ def load(path, settings=""):
 # One line per setting, for the example files (the full text is in docs/CONFIG.md)
 SHORT = {
     "USE": "ready-made pieces of settings, stacked in order (configs/pieces/, make profiles); this file wins",
-    "MACHINE": "machine profile: minimal | tolerable | remote | cloud | untouched (configs/machine/), a .config file, or none",
-    "MEASURE": "kinds: static dynamic websocket concurrency payload echo",
+    "MACHINE": "machine profile: " + " | ".join(machine_profiles()) + " (configs/machine/), a .config file, or none",
+    "MEASURE": "kinds: " + " ".join(MEASUREMENT_KINDS),
     "SERVERS": "server folder names, or TYPE:IMAGE; empty = every server found",
     "VARIANTS": "also measure each server with these container settings, e.g. nobw:ERL_FLAGS=+sbwt none",
     "DEPLOY": "container | native | container native (each server both ways; native = no Docker)",

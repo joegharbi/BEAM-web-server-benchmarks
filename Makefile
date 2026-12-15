@@ -49,7 +49,7 @@ check-tools: ## Check for required tools (Python, venv, Docker, make)
 		exit 1; }
 	@command -v docker >/dev/null 2>&1 || { printf "${RED}ERROR:${NC} docker not found. Install: sudo apt install docker.io\n"; exit 1; }
 	@command -v make >/dev/null 2>&1 || { printf "${RED}ERROR:${NC} make not found. Install: sudo apt install make\n"; exit 1; }
-	@command -v scaphandre >/dev/null 2>&1 || { printf "${YELLOW}WARNING:${NC} scaphandre not found (energy measurements will be skipped)\n"; }
+	@printf "${CYAN}·${NC} The meters, load tools and everything else a measurement needs: make doctor\n"
 	@printf "${GREEN}Required tools found.${NC}\n"
 
 check-env:  ## Check if Python virtual environment exists

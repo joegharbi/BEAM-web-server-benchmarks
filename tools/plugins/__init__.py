@@ -1,10 +1,12 @@
 """Plugins: one file per plugin, five kinds, one folder each.
 
-  loadgen/   what sends the load:          python, oha, k6, k6-paced, vegeta, wrk2 (LOAD_TOOL)
-  meter/     how the energy is measured:   scaphandre, psys, tc66 (METERS)
-  client/    where the load tool runs:     local, ssh (CLIENT)
-  deploy/    where the server runs:        container (Docker), native (DEPLOY)
-  workload/  what load the server gets:    http, websocket, echo (MEASURE)
+  loadgen/   what sends the load            (LOAD_TOOL)
+  meter/     how the energy is measured     (METERS)
+  client/    where the load tool runs       (CLIENT)
+  deploy/    where the server runs          (DEPLOY)
+  workload/  what load the server gets      (MEASURE)
+
+The plugins of each kind are the files of its folder; make help map and make help <kind topic> list them.
 
 `make new-plugin KIND=<kind> NAME=<name>` writes one, ready to fill in (tools/new_plugin.py).
 

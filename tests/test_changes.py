@@ -4844,6 +4844,14 @@ class Profiles(unittest.TestCase):
         kinds = {r[0] for r in self.bc.profiles_rows()}
         self.assertTrue({"Load", "Size"} <= kinds, kinds)
 
+    def test_machine_profile_names_come_from_the_folder(self):
+        with self.assertRaises(self.bc.ConfigError) as e:
+            self.resolved("MACHINE=minimall\n")
+        self.assertIn("did you mean minimal?", str(e.exception))
+        for name in self.bc.machine_profiles():                               # every file is a valid name
+            self.assertEqual(self.resolved(f"MACHINE={name}\n")["MACHINE"], name)
+            self.assertIn(name, self.bc.SHORT["MACHINE"])
+
     def test_bare_name_when_unique(self):
         self.assertEqual(self.resolved("USE=quick\n"), self.resolved("USE=size/quick\n"))
 
