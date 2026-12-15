@@ -39,6 +39,25 @@ class LoadGenerator:
     def bin(self, name):
         return os.path.join(self.ctx.bin_dir, name)
 
+    @classmethod
+    def check(cls, settings):
+        """make doctor: its version command runs (plugins/__init__.py)."""
+        import subprocess
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        tools = os.path.join(root, "experiments", "load-tools")
+        cmd = cls(Context(url="http://127.0.0.1/", bin_dir=os.path.join(tools, "bin"), scripts_dir=tools)) \
+            .version_command()
+        if not cmd:
+            return []
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            r = None
+        if r is None or r.returncode != 0:
+            return [("fail", f"{cls.name} is not installed ({cmd[0]})", "experiments/load-tools/install.sh")]
+        first = (r.stdout or r.stderr).strip().splitlines()
+        return [("ok", first[0] if first else f"{cls.name} found", "")]
+
     def version_command(self):
         """The command that prints its version (first line kept), or None."""
         return None

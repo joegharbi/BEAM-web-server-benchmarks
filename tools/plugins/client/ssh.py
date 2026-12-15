@@ -95,6 +95,24 @@ class Plugin(Client):
     name = "ssh"
     local = False
 
+    @classmethod
+    def check(cls, settings):
+        import subprocess
+        target = (settings.get("CLIENT") or "").removeprefix("ssh:")
+        if not target:
+            return []
+        cmd = ssh_command(target, settings.get("SSH_KEY") or None)
+        cmd[1:1] = ["-o", "ConnectTimeout=8"]
+        try:
+            r = subprocess.run(cmd + ["python3", "-c", "'import platform; print(platform.machine())'"],
+                               capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError) as e:
+            return [("fail", f"no SSH login to {target} ({e})", "make help ssh")]
+        if r.returncode != 0:
+            why = (r.stderr.strip().splitlines() or ["no answer"])[-1]
+            return [("fail", f"no SSH login to {target} without a password: {why}", "ssh-copy-id " + target)]
+        return [("ok", f"SSH login to {target} works; Python 3 there ({r.stdout.strip()})", "")]
+
     def __init__(self, target, run_dir, key=None, remote_root=None, remote_python="python3"):
         self.target = target                              # user@host
         self.run_dir = run_dir                            # where the run's files go on this machine

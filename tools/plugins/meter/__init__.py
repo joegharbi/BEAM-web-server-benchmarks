@@ -17,6 +17,16 @@ class Meter:
     def __init__(self, output_json):
         self.output_json = output_json
 
+    @classmethod
+    def check(cls, settings):
+        """make doctor: its program on PATH (plugins/__init__.py)."""
+        import shutil
+        if not cls.tool:
+            return []
+        if shutil.which(cls.tool):
+            return [("ok", f"{cls.tool} found", "")]
+        return [("fail", f"{cls.tool} is not installed (not on PATH)", f"make help {cls.tool}")]
+
     def prepare(self):
         """Before the server starts: nothing of an earlier run may still be recording."""
 
@@ -50,6 +60,11 @@ class SideMeter:
     columns = ()               # its CSV columns, in order (csv_columns.OTHER_METERS is built from them)
     per_session = False
     required = False
+
+    @classmethod
+    def check(cls, settings):
+        """make doctor: what it needs on this machine (plugins/__init__.py); none by default."""
+        return []
 
     @classmethod
     def for_run(cls, raw_prefix, session_log=""):

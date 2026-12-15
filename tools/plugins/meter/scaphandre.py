@@ -23,6 +23,17 @@ class Plugin(Meter):
     primary = True
     tool = "scaphandre"
 
+    @classmethod
+    def check(cls, settings):
+        import glob
+        out = Meter.check.__func__(cls, settings)
+        if glob.glob("/sys/class/powercap/intel-rapl:*"):
+            out.append(("ok", "the CPU's energy counters (RAPL) are there", ""))
+        else:
+            out.append(("fail", "no RAPL energy counters on this machine (/sys/class/powercap)",
+                        "a machine that shows them: most Intel and AMD laptops and desktops; few clouds"))
+        return out
+
     def __init__(self, output_json):
         super().__init__(output_json)
         self.path = subprocess.run(["which", "scaphandre"], capture_output=True, text=True, check=True).stdout.strip()

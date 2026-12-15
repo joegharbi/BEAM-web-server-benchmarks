@@ -26,11 +26,6 @@ import ui  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CAMPAIGNS = os.path.join(ROOT, "campaigns")
-BENCHMARKS = os.path.join(ROOT, "benchmarks")
-# The measurement kinds that use the servers of another folder
-SERVER_TYPE = {"concurrency": "websocket", "payload": "websocket"}
-
-
 class Quit(Exception):
     """The user left (q, Ctrl-C, end of input): nothing is saved."""
 
@@ -59,17 +54,6 @@ def campaign_files():
     """The ready measurement files: campaigns/**/*.config (not custom.config, the file of make run USE=...)."""
     files = sorted(glob.glob(os.path.join(CAMPAIGNS, "**", "*.config"), recursive=True))
     return [os.path.relpath(f, ROOT) for f in files if os.path.basename(f) != "custom.config"]
-
-
-def servers_of(kinds):
-    """The server folder names (a Dockerfile inside) of the measurement kinds, sorted."""
-    types = {SERVER_TYPE.get(k, k) for k in kinds}
-    found = set()
-    for t in types:
-        for root, _, files in os.walk(os.path.join(BENCHMARKS, t)):
-            if "Dockerfile" in files:
-                found.add(os.path.basename(root))
-    return sorted(found)
 
 
 def set_lines(text, pairs):
@@ -236,7 +220,7 @@ def what_and_where(w, b):
             break
         ui.say(w.c, "fail", error)
 
-    servers = servers_of(kinds.split())
+    servers = bench_config.servers_for(kinds.split())
     current = b.value("SERVERS")
     w.section("3. Which servers (SERVERS)")
     w.para(f"  {len(servers)} servers for {kinds}:")

@@ -139,6 +139,21 @@ MEASUREMENT_KINDS = ("static", "dynamic", "websocket", "concurrency", "payload",
 SERVER_TYPES = ("static", "dynamic", "websocket", "echo")
 
 
+# The measurement kinds that use the servers of another folder of benchmarks/
+SERVER_FOLDER = {"concurrency": "websocket", "payload": "websocket"}
+
+
+def servers_for(kinds, benchmarks_dir=None):
+    """The server folder names (a Dockerfile inside) of these measurement kinds, sorted."""
+    root = benchmarks_dir or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "benchmarks")
+    found = set()
+    for folder in {SERVER_FOLDER.get(k, k) for k in kinds}:
+        for path, _, files in os.walk(os.path.join(root, folder)):
+            if "Dockerfile" in files:
+                found.add(os.path.basename(path))
+    return sorted(found)
+
+
 def _kind(v):
     if v not in MEASUREMENT_KINDS:
         raise ValueError(f"'{v}' is not one of: {', '.join(MEASUREMENT_KINDS)}")

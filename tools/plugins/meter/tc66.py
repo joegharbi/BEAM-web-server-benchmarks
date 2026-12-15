@@ -59,6 +59,22 @@ class Plugin(SideMeter):
     required = True
     name = "tc66"
 
+    @classmethod
+    def check(cls, settings):
+        port = settings.get("TC66_PORT") or "/dev/ttyACM0"
+        out = []
+        if os.path.exists(port):
+            out.append(("ok", f"a device on {port}", ""))
+        else:
+            out.append(("fail", f"nothing on {port}: the TC66 is not plugged in, or on another port",
+                        "plug it in; ls /dev/ttyACM* /dev/ttyUSB* shows the port; TC66_PORT=<port>"))
+        try:
+            import serial  # noqa: F401
+            out.append(("ok", "pyserial is installed", ""))
+        except ImportError:
+            out.append(("fail", "pyserial is missing", "make install"))
+        return out
+
     def __init__(self, log_file, port="/dev/ttyACM0", python=sys.executable):
         self.log_file, self.port, self.python = log_file, port, python
         self.process = None

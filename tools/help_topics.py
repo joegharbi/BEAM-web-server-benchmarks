@@ -44,6 +44,7 @@ TOPICS = {
         intro="Set up once, try a short measurement, read its results, then measure a whole campaign.",
         steps=("make help  how it all fits together: the steps of a measurement, where things live, the commands",
                "make init  sets up the Python environment, builds the server images and checks the machine",
+               "make doctor  whether this machine is ready, with what to fix (CONFIG, USE, SET as make run)",
                "make run USE=size/quick SET=\"SERVERS=st-erlang-pure-29-1-1\"  a first measurement of a few minutes",
                "Read the table at the end; the files are in results/<time>/ (make help results)",
                "make run CONFIG=campaigns/paper/static.config  a whole campaign (campaigns/README.md); "
@@ -171,6 +172,7 @@ TOPICS = {
 # make help (no topic): the main commands, by what you want to do; (command, what it does)
 COMMANDS = (
     ("Start here", (("make init", "set up once: Python, server images, checks"),
+                    ("make doctor [CONFIG=<file>]", "is this machine ready? what to fix, if not"),
                     ("make run USE=size/quick SET=SERVERS=x", "a first short measurement (minutes)"),
                     ("make new", "build a measurement file of your own, step by step"))),
     ("Measure", (("make run CONFIG=<file>", "measure a campaign (campaigns/)"),

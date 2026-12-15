@@ -15,6 +15,18 @@ class Plugin(Deploy):
     usage = "DEPLOY=native  (or: container native)"
     label = "native start (no Docker)"
 
+    @classmethod
+    def check(cls, settings):
+        import shutil
+        import subprocess
+        if not shutil.which("systemd-run"):
+            return [("fail", "systemd-run is missing (native mode runs each server in a systemd user scope)",
+                     "DEPLOY=container")]
+        r = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True)
+        if not r.stdout.strip():
+            return [("fail", "no systemd user session", "log in normally (not only over su), or DEPLOY=container")]
+        return [("ok", "systemd user scopes are available", "")]
+
     def __init__(self, *args):
         super().__init__(*args)
         self.unit = native_server.unit_name(self.name)

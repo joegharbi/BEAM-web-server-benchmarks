@@ -26,7 +26,7 @@ $(HELP_WORDS):
 	@:
 else
 
-.PHONY: new profiles show watch help help-all install clean-build clean-repo clean-results clean-benchmarks clean-env clean-nuclear build run setup graph validate check-health build-test-run run-single run-single-super-quick clean-all clean-build-run clean-all-build-run test tidy index
+.PHONY: doctor new profiles show watch help help-all install clean-build clean-repo clean-results clean-benchmarks clean-env clean-nuclear build run setup graph validate check-health build-test-run run-single run-single-super-quick clean-all clean-build-run clean-all-build-run test tidy index
 
 # --- Colors ---
 GREEN=\033[0;32m
@@ -151,6 +151,9 @@ run: check-env ## Measure: CONFIG=<file> and/or USE="pieces", SET="KEY=VALUE ...
 
 profiles: ## The machine profiles (MACHINE=) and the ready-made pieces of settings (USE=), with what each is for
 	@$(PY) tools/ui.py profiles
+
+doctor: ## Is this machine ready for this measurement? Checks settings, machine, server images and each chosen plugin (CONFIG, USE, SET as make run)
+	@$(PY) tools/doctor.py "$(if $(CONFIG),$(CONFIG),campaigns/custom.config)" $(SET_ARG)
 
 new: ## Build a measurement file of your own, step by step (FROM=<file> starts from a copy of it)
 	@$(PY) tools/new_config.py $(if $(FROM),--from "$(FROM)",)

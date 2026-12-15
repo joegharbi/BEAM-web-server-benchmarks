@@ -17,6 +17,11 @@ from the file without importing it, so they work on a machine where the plugin i
 
 Optional: `selectable = False` (not offered in configs, e.g. loadgen idle), `primary = True` (a meter that fills
 the main Container and Host Energy columns). Nothing else changes: the config checks and the help list it by itself.
+
+`make doctor` asks each chosen plugin whether this machine has what it needs: the class method
+`check(settings) -> [(state, what, fix)]` (state "ok", "warn" or "fail"; `fix` what to do, or ""). The base classes
+give a sensible default (a meter's `tool` on PATH, a load tool's version command), so a plugin adds one only for
+what is its own (a port, a kernel counter, a login).
 """
 import ast
 import importlib
@@ -41,6 +46,29 @@ def side_meter(name):
     if name not in cards or cards[name].primary:
         raise ValueError(f"no side meter '{name}' (available: {', '.join(k for k, c in cards.items() if not c.primary)})")
     return importlib.import_module(f"plugins.meter.{name}").Plugin
+
+
+def plugin_class(kind, key):
+    """The Plugin class of the plugin named `key` in configs (any kind; "k6-paced" is k6_paced.py)."""
+    card = next((c for c in catalog(kind) if c.key == key), None)
+    if card is None:
+        raise ValueError(f"no {kind} plugin '{key}'")
+    return importlib.import_module(f"plugins.{kind}.{card.module}").Plugin
+
+
+def check(kind, key, settings):
+    """[(state, what, fix)]: whether this machine has what one plugin needs (its class method `check`)."""
+    try:
+        cls = plugin_class(kind, key)
+    except Exception as e:                                 # a plugin that cannot even be imported says so
+        return [("fail", f"{key}: cannot be loaded ({e})", f"tools/plugins/{kind}/")]
+    fn = getattr(cls, "check", None)
+    if fn is None:
+        return []
+    try:
+        return list(fn(settings))
+    except Exception as e:
+        return [("warn", f"{key}: its check failed ({e})", "")]
 
 
 def load(kind, name):
@@ -77,6 +105,7 @@ class Card:
     per_session: bool = False    # side meters: one recorder for the whole measurement
     required: bool = False       # side meters: no readings stop the measurement
     details: str = ""            # the file's own description (its module docstring)
+    module: str = ""             # its file name without .py (k6_paced for "k6-paced")
     problems: list = field(default_factory=list)
 
 
@@ -104,7 +133,7 @@ def catalog(kind):
     for m in sorted(pkgutil.iter_modules([folder]), key=lambda m: m.name):
         if m.name.startswith("_"):
             continue
-        card = Card(kind, m.name)
+        card = Card(kind, m.name, module=m.name)
         try:
             doc, facts = _facts(os.path.join(folder, m.name + ".py"))
         except (OSError, SyntaxError) as e:

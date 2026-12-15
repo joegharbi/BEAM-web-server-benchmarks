@@ -1006,7 +1006,8 @@ exec "$@"
         with open(cfg, "w") as fh:
             fh.write("SETTLE_SECONDS=60\nENV_GOVERNOR=unchanged\nENV_TURBO=unchanged\nENV_POWER_PROFILE=unchanged\nENV_PAUSE_TIMERS=none\nENV_STOP_CONTAINERS=1\n"
                      "ENV_SCREEN_BRIGHTNESS=unchanged\nENV_KEYBOARD_LIGHT=unchanged\nENV_WIFI=unchanged\n"
-                     "ENV_BLUETOOTH=unchanged\nENV_BATTERY_CHARGING=unchanged\n")
+                     "ENV_BLUETOOTH=unchanged\nENV_BATTERY_CHARGING=unchanged\n"
+                     "ON_BATTERY=ignore\n")            # the test never waits for the charger
         before = set(os.listdir(os.path.join(ROOT, "results"))) if os.path.isdir(os.path.join(ROOT, "results")) else set()
         env = dict(os.environ, PATH=fakes + os.pathsep + os.environ["PATH"])
         p = subprocess.Popen(["bash", "scripts/run_benchmarks.sh", "--super-quick", "--bench", bench, "--config", cfg, "static"],
@@ -1517,7 +1518,8 @@ class FixesFromTheRealCheck(LaptopSettings):
         cfg = os.path.join(d, "c.config")
         with open(cfg, "w") as fh:
             fh.write("ENV_GOVERNOR=unchanged\nENV_TURBO=unchanged\nENV_POWER_PROFILE=unchanged\nENV_PAUSE_TIMERS=none\nENV_STOP_CONTAINERS=0\nENV_SCREEN_BRIGHTNESS=unchanged\n"
-                     "ENV_KEYBOARD_LIGHT=unchanged\nENV_WIFI=unchanged\nENV_BLUETOOTH=unchanged\nENV_BATTERY_CHARGING=unchanged\n")
+                     "ENV_KEYBOARD_LIGHT=unchanged\nENV_WIFI=unchanged\nENV_BLUETOOTH=unchanged\nENV_BATTERY_CHARGING=unchanged\n"
+                     "ON_BATTERY=ignore\n")            # the test never waits for the charger
         before = set(os.listdir(os.path.join(ROOT, "results")))
         env = dict(os.environ, PATH=os.path.join(ROOT, "tests", "fakes") + os.pathsep + os.environ["PATH"],
                    BENCH_MIN_FREE_GB="999999")
@@ -1571,7 +1573,7 @@ class WhatToMeasure(unittest.TestCase):
         return ("SETTLE_SECONDS=0\nRESTING_MEASURE_SECONDS=1\nENV_GOVERNOR=unchanged\nENV_TURBO=unchanged\n"
                 f"ENV_CPU_SPEED={config_cpu_speed}\nENV_POWER_PROFILE=unchanged\nENV_PAUSE_TIMERS=none\n"
                 "ENV_STOP_CONTAINERS=0\nENV_SCREEN_BRIGHTNESS=unchanged\nENV_KEYBOARD_LIGHT=unchanged\n"
-                "ENV_WIFI=unchanged\nENV_BLUETOOTH=unchanged\nENV_BATTERY_CHARGING=unchanged\n" + config)
+                "ENV_WIFI=unchanged\nENV_BLUETOOTH=unchanged\nENV_BATTERY_CHARGING=unchanged\nON_BATTERY=ignore\n" + config)
 
     def run_until_plan(self, config, args=(), images="st-a st-b dy-c ws-d my-img", config_cpu_speed="unchanged",
                        extra_env=None):
@@ -4636,6 +4638,41 @@ class HelpTopics(unittest.TestCase):
         import help_topics
         for name in help_topics.TOPICS:                     # the overview names every topic
             self.assertIn(name, overview)
+
+
+class Doctor(unittest.TestCase):
+    """make doctor: settings, machine, server images and every chosen plugin's own check; it changes nothing."""
+
+    def run_doctor(self, *args):
+        return subprocess.run([PY, "tools/doctor.py", *args], cwd=ROOT, capture_output=True, text=True, timeout=120,
+                              env={**os.environ, "NO_COLOR": "1", "COLUMNS": "100"})
+
+    def test_every_plugin_check_keeps_the_contract(self):
+        import plugins
+        for kind in plugins.KINDS:
+            for card in plugins.catalog(kind):
+                rows = plugins.check(kind, card.key, {"TC66_PORT": "/dev/nonexistent-port", "CLIENT": ""})
+                for row in rows:
+                    self.assertEqual(len(row), 3, (kind, card.key, row))
+                    self.assertIn(row[0], ("ok", "warn", "fail"), (kind, card.key, row))
+                    self.assertTrue(row[1], (kind, card.key))
+                    if row[0] == "fail":
+                        self.assertTrue(row[2], f"{kind}/{card.key}: a failing check must say what to do")
+
+    def test_bad_settings_stop_with_the_reason(self):
+        r = self.run_doctor("campaigns/custom.config", "--set", "METERS=scaphandre tc6")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("did you mean tc66?", r.stdout)
+
+    def test_names_what_is_wrong_and_what_to_do(self):
+        r = self.run_doctor("campaigns/custom.config", "--set",
+                            "USE=size/quick SERVERS=st-erlang-pur-29-1-1 METERS=scaphandre tc66 TC66_PORT=/dev/nope")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("did you mean st-erlang-pure-29-1-1?", r.stdout)       # a typo is not an unbuilt image
+        self.assertIn("nothing on /dev/nope", r.stdout)                       # the plugin's own check
+        self.assertIn("→ make new", r.stdout)                                 # every problem: what to do
+        self.assertIn("Not ready", r.stdout)
+        self.assertEqual(r.stderr, "")
 
 
 class NewConfig(unittest.TestCase):

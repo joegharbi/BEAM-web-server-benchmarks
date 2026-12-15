@@ -58,6 +58,19 @@ class Plugin(SideMeter):
     required = False
     name = "psys"
 
+    @classmethod
+    def check(cls, settings):
+        import glob
+        for d in glob.glob("/sys/class/powercap/intel-rapl:*"):
+            try:
+                with open(os.path.join(d, "name")) as fh:
+                    if fh.read().strip() == "psys":
+                        return [("ok", "the psys energy counter is there", "")]
+            except OSError:
+                pass
+        return [("warn", "no psys energy counter on this machine: its columns will stay empty",
+                 "METERS without psys")]
+
     def __init__(self, output_file, python=sys.executable):
         self.output_file = output_file
         self.python = python
