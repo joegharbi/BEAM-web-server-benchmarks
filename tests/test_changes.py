@@ -4837,12 +4837,28 @@ class Doctor(unittest.TestCase):
         import doctor
         hog = subprocess.Popen([sys.executable, "-c", "while True: pass"])
         try:
-            state, what, fix = doctor.quiet_check(1.0)
+            rows = doctor.quiet_check(1.0)
         finally:
             hog.kill(); hog.wait()
+        state, what, fix = rows[0]
         self.assertEqual(state, "warn")
         self.assertIn("python", what)                                       # the busy program, by name
         self.assertTrue(fix)
+
+    def test_desktop_and_terminal_are_never_asked_about(self):
+        import readiness
+        close, desktop = readiness.split_desktop([("brave", 39.5), ("gnome-shell", 3.2), ("gnome-terminal-", 2.5)])
+        self.assertEqual(close, [("brave", 39.5)])
+        self.assertEqual([n for n, _ in desktop], ["gnome-shell", "gnome-terminal-"])
+        # the run: desktop lines go to the log only, the others to the warning and the question
+        lines = "brave 39.5 close\ngnome-shell 3.2 desktop\n"
+        script = r"""printf '%s' "$1" | awk '$3 != "desktop" && NF {printf "%s%s %s%%", (n++ ? ", " : ""), $1, $2}'"""
+        self.assertEqual(subprocess.run(["bash", "-c", script, "x", lines], capture_output=True, text=True).stdout,
+                         "brave 39.5%")
+        with open(os.path.join(ROOT, "scripts", "run_benchmarks.sh")) as fh:
+            run = fh.read()
+        self.assertIn(""" awk '$3 != "desktop" && NF {printf""", run)
+        self.assertIn("resting_desktop_programs=", run)
 
     def test_other_meters_are_shown_but_not_counted(self):
         r = self.run_doctor("campaigns/custom.config", "--set", "METERS=scaphandre TC66_PORT=/dev/nope")

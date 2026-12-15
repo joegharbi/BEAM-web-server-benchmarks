@@ -41,6 +41,23 @@ ON_BATTERY_REASON = "on battery (connect the charger)"
 
 QUIET_LIMIT_PERCENT = 2.0      # a program using more than this share of one CPU core at rest is reported
 
+# Programs that keep the desktop, the terminal and the sound running: busy at rest on every laptop with a screen,
+# and closing them is not possible (the terminal runs this measurement). They are named, never asked about.
+# Names as Linux shows them (at most 15 characters, e.g. gnome-terminal-server is "gnome-terminal-").
+DESKTOP_PROGRAMS = {
+    "gnome-shell", "gnome-terminal-", "mutter-x11-fram", "gdm-wayland-ses", "gnome-session-b", "Xorg", "Xwayland",
+    "kwin_wayland", "kwin_x11", "plasmashell", "konsole", "kgx", "ptyxis", "ptyxis-agent", "xfwm4", "xfce4-terminal",
+    "xfce4-panel", "tilix", "alacritty", "kitty", "foot", "wezterm-gui", "tmux: server", "screen",
+    "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio",
+    "systemd", "systemd-journal", "systemd-logind", "systemd-udevd", "dbus-daemon", "dbus-broker",
+}
+
+
+def split_desktop(programs):
+    """(programs you can close, desktop programs) of a [(name, percent)] list."""
+    return ([(n, p) for n, p in programs if n not in DESKTOP_PROGRAMS],
+            [(n, p) for n, p in programs if n in DESKTOP_PROGRAMS])
+
 
 def process_cpu_ticks(proc="/proc"):
     """{pid: (CPU ticks used so far, program name)} of every user program (kernel threads, which have
@@ -243,7 +260,7 @@ def main():
     b = sub.add_parser("baseline", help="Print the resting CPU temperature and CPU use (two values)")
     b.add_argument("--seconds", type=float, default=10, help="How long to measure (default 10)")
     b.add_argument("--programs", action="store_true", help=f"then print the programs that used more than "
-                   f"{QUIET_LIMIT_PERCENT:g}%% of a core meanwhile (name and percent, one per line)")
+                   f"{QUIET_LIMIT_PERCENT:g}%% of a core meanwhile (name, percent, close or desktop; one per line)")
     w = sub.add_parser("wait", help="Wait until the machine is ready")
     w.add_argument("--result", required=True, help="JSON file to write waited_s and ready_check to")
     w.add_argument("--temp-reference", type=optional_float, default=None,
@@ -267,10 +284,12 @@ def main():
         programs = []
         temp, cpu = resting_state(args.seconds, programs=programs)
         print(temp, cpu)
-        if args.programs:                                     # then "name 12.3" per line, over the limit only
-            for n, p in programs:
-                if p > QUIET_LIMIT_PERCENT:
-                    print(n.replace(" ", "_"), p)
+        if args.programs:                     # then "name 12.3 close|desktop" per line, over the limit only
+            close, desktop = split_desktop([(n, p) for n, p in programs if p > QUIET_LIMIT_PERCENT])
+            for n, p in close:
+                print(n.replace(" ", "_"), p, "close")
+            for n, p in desktop:
+                print(n.replace(" ", "_"), p, "desktop")
         return
     waited, ready = wait(args)
     with open(args.result, "w", encoding="utf-8") as fh:

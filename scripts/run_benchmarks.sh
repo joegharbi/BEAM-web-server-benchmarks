@@ -1980,7 +1980,7 @@ bench_ask_quiet() {
     if [ "$rc" -eq 0 ] && [[ "$answer" != [cC]* ]]; then
         return 0
     fi
-    print_status "INFO" "Going on with these programs running (noted in the log)"
+    print_status "INFO" "Going on with these programs running ($([ "$rc" -eq 0 ] && echo "you chose c" || echo "no answer within $seconds s"); noted in metadata.json)"
     return 1
 }
 
@@ -2297,7 +2297,10 @@ main() {
             mapfile -t _resting < <("$PYTHON_PATH" ./tools/readiness.py baseline --seconds "$CFG_RESTING_MEASURE_SECONDS" --programs)
             read -r BENCH_RESTING_TEMP BENCH_RESTING_CPU <<< "${_resting[0]:-}"
             # Who kept the machine busy while it rested: a quiet machine has nobody here
-            BENCH_BUSY_PROGRAMS=$(printf '%s\n' "${_resting[@]:1}" | awk 'NF {printf "%s%s %s%%", (n++ ? ", " : ""), $1, $2}')
+            BENCH_BUSY_PROGRAMS=$(printf '%s\n' "${_resting[@]:1}" | awk '$3 != "desktop" && NF {printf "%s%s %s%%", (n++ ? ", " : ""), $1, $2}')
+            # the desktop and the terminal are always busy a little and cannot be closed: named in the log only
+            BENCH_DESKTOP_PROGRAMS=$(printf '%s\n' "${_resting[@]:1}" | awk '$3 == "desktop" {printf "%s%s %s%%", (n++ ? ", " : ""), $1, $2}')
+            [ -z "$BENCH_DESKTOP_PROGRAMS" ] || print_status DETAIL "The desktop and terminal at rest (always running): $BENCH_DESKTOP_PROGRAMS"
             [ -n "$BENCH_BUSY_PROGRAMS" ] || break
             print_status "WARNING" "Not quiet: these programs used CPU while the machine rested (% of one core): $BENCH_BUSY_PROGRAMS. Close them for a measurement you publish (README: machine checklist)"
             # the resting values are the reference of every readiness check: measured again once they are closed
@@ -2384,7 +2387,7 @@ main() {
         --set ready_max_wait_s="${CFG_READY_MAX_WAIT_SECONDS:-}" --set ready_on_timeout="${CFG_READY_ON_TIMEOUT:-}" \
         --set env_governor="$CFG_ENV_GOVERNOR" --set env_power_profile="${CFG_ENV_POWER_PROFILE:-}" \
         --set env_pause_timers="${CFG_ENV_PAUSE_TIMERS:-}" --set env_pause_services="${CFG_ENV_PAUSE_SERVICES:-}" \
-        --set resting_busy_programs="${BENCH_BUSY_PROGRAMS:-}" \
+        --set resting_busy_programs="${BENCH_BUSY_PROGRAMS:-}" --set resting_desktop_programs="${BENCH_DESKTOP_PROGRAMS:-}" \
         --set env_turbo="$CFG_ENV_TURBO" --set env_stop_containers="$CFG_ENV_STOP_CONTAINERS" \
         --set http_connection="$CFG_HTTP_CONNECTION" --set failures_stop_after="$CFG_FAILURES_STOP_AFTER" \
         --set idle_s="${CFG_IDLE_SECONDS:-0}" --set warmup_s="${CFG_WARMUP_SECONDS:-0}" \

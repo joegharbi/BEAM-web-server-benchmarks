@@ -80,22 +80,30 @@ def machine_checks(cfg):
                     "plug in the charger"))
     elif online:
         out.append(("ok", "the charger is plugged in", ""))
-    out.append(quiet_check(float(os.environ.get("BENCH_DOCTOR_QUIET_SECONDS", "3"))))
+    out += quiet_check(float(os.environ.get("BENCH_DOCTOR_QUIET_SECONDS", "3")))
     return out
 
 
 def quiet_check(seconds=3.0):
-    """Which programs use CPU right now: a run measures the machine at rest and asks you to close them."""
+    """[(state, what, fix)]: which programs use CPU right now (a run measures the machine at rest and asks you to
+    close them); the desktop and the terminal are named as information, as nobody can close them."""
     import time
     before, t0 = readiness.process_cpu_ticks(), time.monotonic()
     time.sleep(seconds)
     busy = [(n, p) for n, p in readiness.busy_programs(before, readiness.process_cpu_ticks(), time.monotonic() - t0,
                                                        skip={os.getpid()}) if p > readiness.QUIET_LIMIT_PERCENT]
-    if not busy:
-        return ("ok", f"nothing else is busy (looked for {seconds:g} s)", "")
-    shown = ", ".join(f"{n} {p:g}%" for n, p in busy[:5]) + (f" and {len(busy) - 5} more" if len(busy) > 5 else "")
-    return ("warn", f"busy right now (% of one core): {shown}",
-            "close them before a measurement you publish; the run asks again at rest")
+    close, desktop = readiness.split_desktop(busy)
+    named = lambda rows: ", ".join(f"{n} {p:g}%" for n, p in rows[:5]) + (f" and {len(rows) - 5} more"
+                                                                        if len(rows) > 5 else "")
+    out = []
+    if close:
+        out.append(("warn", f"busy right now (% of one core): {named(close)}",
+                    "close them before a measurement you publish; the run asks again at rest"))
+    else:
+        out.append(("ok", f"no other program is busy (looked for {seconds:g} s)", ""))
+    if desktop:
+        out.append(("info", f"the desktop and terminal, always running: {named(desktop)}", ""))
+    return out
 
 
 def server_checks(cfg, docker_ok):
