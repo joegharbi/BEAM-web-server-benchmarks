@@ -460,7 +460,7 @@ start_sudo_keepalive() {
 
     print_status DETAIL "Requesting sudo authentication once for long benchmark run..."
     if ! sudo -v; then
-        print_status "ERROR" "Unable to authenticate sudo. Aborting."
+        print_status "ERROR" "sudo did not accept the password; the run needs it for the machine settings and the meters. Try again with the same command."
         exit 1
     fi
 
@@ -713,7 +713,7 @@ fi
 # one pass, no rest between measurements, machine settings left unchanged.
 if [ -n "${CONFIG_FILE:-}" ]; then
     if [ ! -f "$CONFIG_FILE" ]; then
-        print_status ERROR "Config file not found: $CONFIG_FILE"
+        print_status ERROR "Config file not found: $CONFIG_FILE (the ready ones are in campaigns/; make new builds one of your own)"
         exit 1
     fi
     _cfg_err="$RESULTS_DIR/.config_errors"
@@ -732,7 +732,7 @@ if [ -n "${CONFIG_FILE:-}" ]; then
         BENCHMARKS_DIR="$CFG_BENCHMARKS_DIR"
         [[ "$BENCHMARKS_DIR" != /* ]] && BENCHMARKS_DIR="$REPO_ROOT/$BENCHMARKS_DIR"
         if [ ! -d "$BENCHMARKS_DIR" ]; then
-            print_status ERROR "BENCHMARKS_DIR of the config not found: $BENCHMARKS_DIR"
+            print_status ERROR "BENCHMARKS_DIR of the config not found: $BENCHMARKS_DIR (make help BENCHMARKS_DIR)"
             exit 1
         fi
     fi
@@ -950,7 +950,7 @@ bench_add_variants() {
                 dockerfile+=$'\n'"ENV ${e%%=*}=\"${e#*=}\""
             done
             if ! printf '%s\n' "$dockerfile" | docker build -q -t "$img-$name" - >/dev/null 2>&1; then
-                print_status ERROR "VARIANTS: could not build $img-$name from $img."
+                print_status ERROR "VARIANTS: could not build $img-$name from $img. Is $img built (make build)? The form of VARIANTS: make help VARIANTS"
                 bench_stop_early
             fi
             out+=("$img-$name")
@@ -1014,7 +1014,7 @@ bench_select_from_config() {
     [ "$BENCH_DO_WS$BENCH_DO_CONC$BENCH_DO_PAYLOAD" != "000" ] || SELECT_WEBSOCKET=()
     [ "$BENCH_DO_ECHO" = 1 ] || SELECT_ECHO=()
     if [ $(( ${#SELECT_STATIC[@]} + ${#SELECT_DYNAMIC[@]} + ${#SELECT_WEBSOCKET[@]} + ${#SELECT_ECHO[@]} )) -eq 0 ]; then
-        print_status ERROR "Nothing to measure: no server of the kinds in MEASURE ($CFG_MEASURE) among SERVERS (${CFG_SERVERS:-all found in $BENCHMARKS_DIR})."
+        print_status ERROR "Nothing to measure: no server of the kinds in MEASURE ($CFG_MEASURE) among SERVERS (${CFG_SERVERS:-all found in $BENCHMARKS_DIR}). make new lists the servers of each kind."
         bench_stop_early
     fi
     for img in "${SELECT_STATIC[@]}" "${SELECT_DYNAMIC[@]}" "${SELECT_WEBSOCKET[@]}" "${SELECT_ECHO[@]}"; do
@@ -1560,7 +1560,7 @@ bench_ready_gate() {
     if [ "$rc" -ne 0 ]; then
         local why
         why=$(cat "$RESULTS_DIR/.ui/ready" 2>/dev/null)
-        print_status "ERROR" "Machine not ready: ${why:-see the log}. Stopping the measurement."
+        print_status "ERROR" "Machine not ready: ${why:-see the log}. Stopping the measurement. What it waits for: make help running"
         exit 1
     fi
     rm -f "$RESULTS_DIR/.ui/ready"
@@ -1740,7 +1740,7 @@ bench_measure() {
             [ -n "${CONFIG_FILE:-}" ] && echo "$key" >> "$RESULTS_DIR/progress.txt"
             ;;
         2)
-            print_status "ERROR" "Machine not ready before the load (READY_ON_TIMEOUT=stop); stopping."
+            print_status "ERROR" "Machine not ready before the load (READY_ON_TIMEOUT=stop); stopping. Finished measurements are kept; make resume continues (make help READY_ON_TIMEOUT)."
             exit 1
             ;;
         3)
@@ -1770,7 +1770,7 @@ bench_measure() {
             BENCH_FAILED_IN_A_ROW=$((BENCH_FAILED_IN_A_ROW + 1))
             print_status DETAIL "Measurement failed ($reason); recorded in failures.csv, continuing"
             if [ "$CFG_FAILURES_STOP_AFTER" -gt 0 ] && [ "$BENCH_FAILED_IN_A_ROW" -ge "$CFG_FAILURES_STOP_AFTER" ]; then
-                print_status "ERROR" "$BENCH_FAILED_IN_A_ROW measurements failed in a row (FAILURES_STOP_AFTER); stopping."
+                print_status "ERROR" "$BENCH_FAILED_IN_A_ROW measurements failed in a row (FAILURES_STOP_AFTER); stopping. Why: $RESULTS_DIR/failures.csv; after the fix, make resume continues."
                 exit 1
             fi
             ;;
@@ -1869,7 +1869,7 @@ bench_apply_environment() {
     if ! "$PYTHON_PATH" ./tools/prepare_environment.py verify "${env_args[@]}" > "$applied"; then
         cat "$applied"
         print_lines ERROR < <(grep 'NOT AS REQUESTED' "$applied" | sed 's/^ *NOT AS REQUESTED: //')
-        print_status "ERROR" "Machine settings could not be applied as configured; not measuring."
+        print_status "ERROR" "Machine settings could not be applied as configured (the lines above say which); not measuring. make doctor and make help machine help."
         exit 1
     fi
     cat "$applied"
@@ -2013,7 +2013,7 @@ bench_start_session_meters() {
         done
         n=$(grep -vc '^#' "$log" 2>/dev/null) || true
         if [ "${n:-0}" -lt 2 ]; then
-            print_status "ERROR" "No readings from the $name meter ($label): $(tail -1 "$err" 2>/dev/null)"
+            print_status "ERROR" "No readings from the $name meter ($label): $(tail -1 "$err" 2>/dev/null). make doctor checks the meters."
             bench_stop_session_meters
             exit 1
         fi
@@ -2169,7 +2169,7 @@ bench_on_exit() {
         bench_ui_end finished || print_status OK "Finished. Results in $RESULTS_DIR"
     else
         [ "$BENCH_SAID_FAIL" = 1 ] || bench_show_log_end
-        bench_ui_end error || print_status ERROR "Stopped by an error. Finished measurements are kept in $RESULTS_DIR"
+        bench_ui_end error || print_status ERROR "Stopped by an error. Finished measurements are kept in $RESULTS_DIR; after the fix, make resume continues."
     fi
     cleanup_sudo_keepalive
 }
@@ -2239,11 +2239,16 @@ main() {
     start_sudo_keepalive
     bench_block_sleep
     if [ -n "${CONFIG_FILE:-}" ]; then
-        # Without RAPL (most cloud virtual machines) Scaphandre measures nothing: stop now, not after hours
-        if ! "$PYTHON_PATH" -c 'import sys; sys.path.insert(0, "tools"); import run_metadata as m; sys.exit(0 if m.rapl_available() else 1)'; then
-            print_status "ERROR" "This machine shows no CPU energy counters (RAPL in /sys/class/powercap), so Scaphandre cannot measure energy. This is usual in cloud virtual machines; use a bare-metal machine or instance."
-            exit 1
-        fi
+        # Each chosen meter checks itself (its check() in tools/plugins/meter/, as make doctor): a meter that cannot
+        # measure here stops the run now, not after hours (e.g. no RAPL counters in most cloud virtual machines)
+        local said state text rc=0
+        said=$(for v in $(compgen -v CFG_); do export "$v"; done
+               "$PYTHON_PATH" ./tools/meters.py check ${CFG_METERS:-}) || rc=$?
+        while IFS=$'\t' read -r state text; do
+            [ -n "$state" ] || continue
+            print_status "$([ "$state" = fail ] && echo ERROR || echo WARNING)" "$text"
+        done <<<"$said"
+        [ "$rc" -eq 0 ] || exit 1
         bench_wait_for_charger
         bench_check_disk
         print_status DETAIL "Free disk space: $(bench_free_gb) GB (raw data kept: ~45 KB per second of measuring; RAW_DATA=$CFG_RAW_DATA)"

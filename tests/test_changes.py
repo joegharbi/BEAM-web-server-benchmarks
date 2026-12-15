@@ -3185,6 +3185,20 @@ class SideMeters(unittest.TestCase):
                              capture_output=True, text=True, check=True).stdout
         self.assertEqual(out, "")
 
+    def test_run_checks_each_meter_first(self):
+        import meters
+        from unittest import mock
+        r = subprocess.run([PY, "tools/meters.py", "check", "scaphandre", "tc66"], cwd=ROOT, capture_output=True,
+                           text=True, env={**os.environ, "CFG_TC66_PORT": "/dev/nope"})
+        self.assertEqual(r.returncode, 1)                               # a required meter: the run stops at once
+        self.assertIn("fail\ttc66 meter: nothing on /dev/nope", r.stdout)
+        self.assertIn("(fix: ", r.stdout)
+        fake = lambda kind, name, settings: [("fail", "no counter", "x")]   # noqa: E731
+        with mock.patch.object(meters.plugins, "check", fake):
+            out = meters.check(["scaphandre", "psys"], env={})
+        self.assertEqual([s for s, _ in out], ["fail", "warn"])         # primary: fail; optional side meter: warn
+        self.assertIn("its columns stay empty", out[1][1])
+
     def test_run_script_starts_and_stops_session_meters(self):
         d = tempfile.mkdtemp()
         os.makedirs(os.path.join(d, "bin"))
