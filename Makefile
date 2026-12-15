@@ -340,7 +340,7 @@ else
 	@printf "${BOLD}WSEB${NC} · energy and performance of web servers\n"
 	@printf "\n${CYAN}Start here${NC}\n"
 	@printf "  %-36s %s\n" "make init" "set up once: Python, images, checks"
-	@printf "  %-36s %s\n" "make run USE=size/smoke SET=\"SERVERS=x\"" "a first short measurement (minutes)"
+	@printf "  %-36s %s\n" "make run USE=size/quick-try SET=\"SERVERS=x\"" "a first short measurement (minutes)"
 	@printf "\n${CYAN}Measure${NC}\n"
 	@printf "  %-36s %s\n" "make run CONFIG=<file>" "measure a campaign (campaigns/)"
 	@printf "  %-36s %s\n" "make run ... USE=\"a b\" SET=\"K=V\"" "add ready-made pieces, change settings"

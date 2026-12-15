@@ -89,7 +89,7 @@ def plugin_options(kind):
 def _use(v):
     for name in v.split():
         if not (re.fullmatch(r"([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*", name) or name.endswith(".config")):
-            raise ValueError(f"'{name}' is not a piece name (kind/name, e.g. size/smoke) or a .config file")
+            raise ValueError(f"'{name}' is not a piece name (kind/name, e.g. size/quick-try) or a .config file")
     return " ".join(v.split())
 
 
@@ -294,7 +294,7 @@ SCHEMA = {
     "USE": dict(default="", check=_use, unit="piece names (kind/name), separated by spaces, or empty",
         help="Ready-made pieces of settings (configs/pieces/<kind>/, `make profiles` lists them), stacked in this\n"
              "order: a later piece wins over an earlier one, this file wins over every piece, and SET=... wins over all.\n"
-             "A piece is named kind/name (size/smoke); the bare name (smoke) works when only one kind has it.\n"
+             "A piece is named kind/name (size/quick-try); the bare name (quick-try) works when only one kind has it.\n"
              "A piece holds no machine settings (those are MACHINE profiles) and uses no other pieces. A name ending\n"
              "in .config is a piece file of your own. The saved bench.config of a measurement has every value the\n"
              "pieces gave, so it can be repeated even when a piece changes later."),
@@ -751,7 +751,7 @@ def with_settings(text, settings):
 
 
 def profile_names():
-    """The pieces in configs/pieces/<kind>/ (USE), as kind/name: ["load/fixed-rates", "size/smoke", ...]."""
+    """The pieces in configs/pieces/<kind>/ (USE), as kind/name: ["load/steady-rate", "size/quick-try", ...]."""
     if not os.path.isdir(USE_DIR):
         return []
     out = []
@@ -813,7 +813,7 @@ def with_profiles(text, config_path=""):
     for name in names:
         lines = [f"{k}={v}" for k, (v, who) in winner.items() if who == name and k not in seen]
         if lines:
-            out += [f"# From piece {name} (USE):"] + lines
+            out += [f"# From piece {profile_full_name(name)} (USE):"] + lines
     return text.rstrip("\n") + "\n" + "\n".join(out) + "\n" if out else text
 
 
@@ -847,13 +847,25 @@ def machine_profile_rows():
 PIECE_KINDS = {"load": "Load", "size": "Size", "meters": "Meters", "machines": "Machines"}
 
 
+def piece_about(name):
+    """What one piece is for: the first comment line of its file ("" when it has none or is not found)."""
+    try:
+        with open(profile_file(name), encoding="utf-8") as fh:
+            return next((ln.lstrip("# ").strip() for ln in fh if ln.startswith("#") and ln.strip("# \n")), "")
+    except OSError:
+        return ""
+
+
+def machine_about(name):
+    """What one machine profile is for: the first sentence of its description."""
+    return dict(machine_profile_rows()).get(name, "")
+
+
 def profiles_rows():
     """[(kind, kind/name, what it is for, {key: value})] of every piece in configs/pieces/, grouped by kind."""
     out = []
     for name in profile_names():
-        with open(profile_file(name), encoding="utf-8") as fh:
-            text = fh.read()
-        about = next((ln.lstrip("# ").strip() for ln in text.splitlines() if ln.startswith("#") and ln.strip("# ")), "")
+        about = piece_about(name)
         kind = name.split("/", 1)[0]
         out.append((PIECE_KINDS.get(kind, kind.capitalize()), name, about, read_profile(name)))
     order = list(PIECE_KINDS.values())
@@ -881,7 +893,7 @@ def explain(path, settings=""):
     from_piece = {}
     for name in pieces:
         for k in read_profile(name, path):
-            from_piece[k] = name
+            from_piece[k] = profile_full_name(name)
     cfg, machine_path = load(path, settings)
     machine_keys = {}
     if machine_path:
@@ -1114,8 +1126,8 @@ def docs():
            "| `untouched` | A machine you must not change (shared with others, or no rights): nothing is changed; "
            "if it never becomes calm, it measures anyway and records why |", "",
            "Ready-made pieces of the other settings (USE, configs/pieces/<kind>/) stack on top of each other; the file "
-           "wins over every piece and SET over all. No config file is needed: `make run USE=\"load/fixed-rates "
-           "size/smoke\" SET=\"SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys\"`. "
+           "wins over every piece and SET over all. No config file is needed: `make run USE=\"load/steady-rate "
+           "size/quick-try\" SET=\"SERVERS=st-erlang-pure-29-1-1 METERS=scaphandre psys\"`. "
            "`make show` with the same USE and SET prints the "
            "settings without measuring, ready to save as a campaign file; `make profiles` lists the pieces:", "",
            "| Piece | For | Settings |", "|---|---|---|"]

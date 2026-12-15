@@ -993,6 +993,24 @@ def profiles(console=None):
     return 0
 
 
+def _show_meanings(rows, console):
+    """Before the table: in plain words, what the machine profile and each piece in use do."""
+    import bench_config
+    use = next((v for g, k, v, where in rows if k == "USE"), "")
+    machine = next((where.split(" ", 1)[1] for *_, where in rows if where.startswith("machine ")), "")
+    items = []
+    if machine:
+        items.append((f"machine {machine}", bench_config.machine_about(machine)))
+    for name in use.split():
+        items.append((bench_config.profile_full_name(name), bench_config.piece_about(name)))
+    if not items:
+        return
+    w = Writer(console)
+    w.section("What the profile and pieces do", "a later piece wins over an earlier one; the file and SET win over all")
+    w.pairs(items)
+    w.blank()
+
+
 def show(config, settings="", every=False, console=None):
     import bench_config
     try:
@@ -1003,6 +1021,7 @@ def show(config, settings="", every=False, console=None):
         return 1
     shown = [r for r in rows if every or r[3] != "default"]
     defaults = sum(1 for r in rows if r[3] == "default")
+    _show_meanings(rows, console)
     if console is None:
         group = None
         for g, k, v, where in shown:
