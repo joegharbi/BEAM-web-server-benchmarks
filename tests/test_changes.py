@@ -2763,6 +2763,113 @@ class AskQuiet(unittest.TestCase):
             self.assertIn("bench_ask_quiet || break", fh.read())
 
 
+class MachineSnapshot(unittest.TestCase):
+    """The full machine picture by category in metadata.json: start, end, what changed; make compare shows it."""
+
+    def fake_sys(self):
+        d = tempfile.mkdtemp()
+        def put(path, text):
+            os.makedirs(os.path.dirname(d + path), exist_ok=True)
+            with open(d + path, "w") as fh:
+                fh.write(text + "\n")
+        put("/sys/class/power_supply/AC/type", "Mains"); put("/sys/class/power_supply/AC/online", "1")
+        b = "/sys/class/power_supply/BAT0/"
+        for k, v in (("type", "Battery"), ("capacity", "99"), ("status", "Not charging"),
+                     ("charge_behaviour", "auto [inhibit-charge] force-discharge"), ("energy_full", "40000000"),
+                     ("energy_full_design", "50000000"), ("cycle_count", "314")):
+            put(b + k, v)
+        c = "/sys/devices/system/cpu/cpu0/cpufreq/"
+        put(c + "scaling_max_freq", "1800000"); put(c + "scaling_governor", "performance")
+        put("/sys/devices/system/cpu/intel_pstate/no_turbo", "1")
+        z = "/sys/class/powercap/intel-rapl:0/"
+        put(z + "name", "package-0"); put(z + "enabled", "1")
+        put(z + "constraint_0_name", "long_term"); put(z + "constraint_0_power_limit_uw", "15000000")
+        u = "/sys/bus/usb/devices/1-4/"
+        put(u + "product", "TC66 USB Type-C Meter"); put(u + "manufacturer", "GDMicroelectronics")
+        put(u + "idVendor", "28e9"); put(u + "idProduct", "018a")
+        cam = "/sys/bus/usb/devices/1-8/"
+        put(cam + "product", "Integrated Camera"); put(cam + "manufacturer", "8SSC20F27068V1SR18B716H")
+        put(cam + "idVendor", "04ca"); put(cam + "idProduct", "7070")
+        put("/sys/class/drm/card0-eDP-1/status", "connected"); put("/sys/class/drm/card0-DP-1/status", "disconnected")
+        return d
+
+    def snap(self, root):
+        import machine_snapshot
+        old = machine_snapshot.SYS
+        machine_snapshot.SYS = root
+        try:
+            return machine_snapshot.snapshot()
+        finally:
+            machine_snapshot.SYS = old
+
+    def test_categories_from_the_machine(self):
+        d = self.fake_sys()
+        s = self.snap(d)
+        shutil.rmtree(d)
+        self.assertEqual(s["power"]["ac_power"], "yes")
+        self.assertEqual(s["power"]["batteries"][0]["charging"], "inhibit-charge")
+        self.assertEqual(s["power"]["batteries"][0]["health_percent"], 80)
+        self.assertEqual(s["cpu"]["max_mhz"], "1800")                         # kHz in sysfs
+        self.assertEqual(s["cpu"]["turbo"], "off")
+        self.assertEqual(s["power_limits"]["zones"][0]["limits"]["long_term"]["watts"], 15.0)
+        self.assertIn("GDMicroelectronics TC66 USB Type-C Meter [28e9:018a]", s["devices"]["usb"])
+        self.assertIn("Integrated Camera [04ca:7070]", s["devices"]["usb"])  # a serial number is never kept
+        self.assertEqual(s["devices"]["screens_connected"], ["eDP-1"])
+        for cat in ("thermal", "memory", "network", "storage", "system", "docker"):
+            self.assertIn(cat, s)                                             # empty, but never an exception
+
+    def test_a_broken_category_never_stops_the_run(self):
+        import machine_snapshot
+        old = machine_snapshot.CATEGORIES["cpu"]
+        machine_snapshot.CATEGORIES["cpu"] = lambda: 1 / 0
+        try:
+            s = machine_snapshot.snapshot()
+        finally:
+            machine_snapshot.CATEGORIES["cpu"] = old
+        self.assertIn("ZeroDivisionError", s["cpu"]["error"])
+
+    def test_changes_leave_out_what_moves_by_itself(self):
+        import machine_snapshot
+        a = {"devices": {"usb": ["Mouse"]}, "thermal": {"temperatures_c": {"cpu": 40}}, "power": {"ac_power": "yes"}}
+        b = {"devices": {"usb": ["Mouse", "TC66"]}, "thermal": {"temperatures_c": {"cpu": 55}}, "power": {"ac_power": "yes"}}
+        self.assertEqual([c["what"] for c in machine_snapshot.changes(a, b)], ["devices.usb"])
+
+    def test_metadata_start_and_end(self):
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "bench.config.resolved"), "w") as fh:
+            fh.write("MEASURE=static\nMETERS=scaphandre\nDEPLOY=container\n")
+        for phase in ("start", "end"):
+            subprocess.run([PY, "tools/run_metadata.py", phase, d], cwd=ROOT, capture_output=True, timeout=120,
+                           check=True)
+        with open(os.path.join(d, "metadata.json")) as fh:
+            m = json.load(fh)
+        shutil.rmtree(d)
+        for key in ("machine_snapshot_start", "machine_snapshot_end", "machine_snapshot_changes", "measurement_setup"):
+            self.assertIn(key, m)
+        self.assertEqual(m["measurement_setup"]["tls"], "no")
+        self.assertEqual(m["measurement_setup"]["client"], "local")
+        self.assertIn("meter", [p["kind"] for p in m["measurement_setup"]["plugins"]])
+        self.assertNotIn("client_snapshot_start", m)                         # local client: the same machine
+
+    def test_client_snapshot_only_for_another_machine(self):
+        import plugins
+        self.assertIsNone(plugins.plugin_class("client", "local").snapshot({"CLIENT": "local"}))
+        self.assertIsNone(plugins.plugin_class("client", "ssh").snapshot({"CLIENT": "ssh:"}))
+
+    def test_compare_names_the_machine_differences(self):
+        import compare_campaigns
+        old = {"settings": {"env_battery_charging": "unchanged", "resting_temp_c": "33.0"},
+               "machine_state_start": {"battery": {"charging": "auto", "percent": 99}, "time_utc": "a"}}
+        new = {"settings": {"env_battery_charging": "off", "resting_temp_c": "30.0"},
+               "machine_state_start": {"battery": {"charging": "inhibit-charge", "percent": 98}, "time_utc": "b"}}
+        text = "\n".join(compare_campaigns.machine_section(old, new))
+        self.assertIn("| settings.env_battery_charging | unchanged | off |", text)
+        self.assertIn("| state.battery.charging | auto | inhibit-charge |", text)
+        self.assertNotIn("percent", text)                                    # volatile
+        self.assertNotIn("time_utc", text)
+        self.assertIn("old 33.0 °C, new 30.0 °C", text)
+
+
 class ConfirmStop(unittest.TestCase):
     """Ctrl-C asks whether to stop (y = stop, else or no answer = continue); the running step goes on."""
 

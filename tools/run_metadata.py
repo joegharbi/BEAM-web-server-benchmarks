@@ -32,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import system_limits  # noqa: E402  (tools/, next to this file)
+import machine_snapshot  # noqa: E402
 
 _TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
 FILENAME = "metadata.json"
@@ -575,6 +576,48 @@ def images_in(csv_paths):
     return {n: image_id(n) for n in sorted(names)}
 
 
+def client_snapshot(folder):
+    """The client machine's picture when the load comes from another machine (CLIENT=ssh:...), else None."""
+    try:
+        import bench_config
+        import plugins
+        with open(os.path.join(folder, "bench.config.resolved"), encoding="utf-8") as fh:
+            cfg = bench_config.parse(fh.read())
+        cls = plugins.plugin_class("client", cfg["CLIENT"].split(":", 1)[0])
+        return cls.snapshot(cfg)
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def measurement_setup(folder):
+    """What the measurement used, from its bench.config.resolved: workload, deploy, client, load tool, meters, TLS,
+    and every chosen plugin with what its own check() found (versions, devices, logins). Plus, for a client on
+    another machine, that machine's picture. ({}, None) when the folder has no resolved config."""
+    resolved = os.path.join(folder, "bench.config.resolved")
+    if not os.path.isfile(resolved):
+        return {}, None
+    try:
+        import bench_config
+        import plugins
+        with open(resolved, encoding="utf-8") as fh:
+            text = fh.read()
+        cfg = bench_config.parse(text)
+    except Exception as e:                                   # never stop a measurement for its record
+        return {"error": f"{type(e).__name__}: {e}"}, None
+    found = []
+    for kind, name, _ in plugins.chosen(cfg):
+        try:
+            rows = plugins.check(kind, name, cfg)
+        except Exception as e:
+            rows = [("fail", f"its check failed: {e}", "")]
+        found.append({"kind": kind, "name": name, "found": [w for st, w, _ in rows if st == "ok"],
+                      "problems": [w for st, w, _ in rows if st != "ok"]})
+    setup = {"measure": cfg["MEASURE"], "deploy": cfg["DEPLOY"], "client": cfg["CLIENT"],
+             "load_tool": cfg["LOAD_TOOL"], "meters": cfg["METERS"],
+             "tls": "yes" if "https://" in text else "no", "plugins": found}
+    return setup, client_snapshot(folder)
+
+
 def write_start(path, settings):
     """Write the start of a measurement's metadata to `path`."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -589,7 +632,13 @@ def write_start(path, settings):
         "software_and_machine": software_and_machine(),
         "settings": {**settings, **tool_settings()},
         "machine_state_start": machine_state(),
+        "machine_snapshot_start": machine_snapshot.snapshot(),
     }
+    setup, client = measurement_setup(os.path.dirname(os.path.abspath(path)))
+    if setup:
+        meta["measurement_setup"] = setup
+    if client is not None:
+        meta["client_snapshot_start"] = client
     # Fingerprint of the config copy kept in the folder, so a resume can tell if it was edited since
     folder = os.path.dirname(os.path.abspath(path))
     for key, name in (("config_sha256", "bench.config"), ("machine_config_sha256", "machine.config")):
@@ -908,6 +957,15 @@ def write_end(path, csv_paths):
     meta["finished_at_utc"] = _now()
     meta["machine_state_end"] = end
     meta["conditions_stable"] = all(start.get(k) == end.get(k) for k in STABLE_KEYS)
+    snap = machine_snapshot.snapshot()
+    meta["machine_snapshot_end"] = snap
+    if "machine_snapshot_start" in meta:
+        meta["machine_snapshot_changes"] = machine_snapshot.changes(meta["machine_snapshot_start"], snap)
+    if "client_snapshot_start" in meta:                     # the client machine: its picture at the end too
+        client = client_snapshot(os.path.dirname(os.path.abspath(path)))
+        if client is not None:
+            meta["client_snapshot_end"] = client
+            meta["client_snapshot_changes"] = machine_snapshot.changes(meta["client_snapshot_start"], client)
     meta["images"] = images_in(csv_paths)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(meta, fh, indent=2)

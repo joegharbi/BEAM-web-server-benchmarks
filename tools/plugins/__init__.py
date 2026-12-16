@@ -60,6 +60,17 @@ def plugin_class(kind, key):
     return importlib.import_module(f"plugins.{kind}.{card.module}").Plugin
 
 
+def chosen(cfg):
+    """[(kind, name, setting)] of the plugins a measurement's settings use, in the order of a run."""
+    out = [("deploy", d, "DEPLOY") for d in cfg["DEPLOY"].split()]
+    client = cfg["CLIENT"].split(":", 1)[0]
+    out.append(("client", client, "CLIENT"))
+    if client == "local" and any(k in ("static", "dynamic") for k in cfg["MEASURE"].split()):
+        out.append(("loadgen", cfg["LOAD_TOOL"], "LOAD_TOOL"))
+    out += [("meter", m, "METERS") for m in cfg["METERS"].split()]
+    return out
+
+
 def check(kind, key, settings):
     """[(state, what, fix)]: whether this machine has what one plugin needs (its class method `check`)."""
     try:

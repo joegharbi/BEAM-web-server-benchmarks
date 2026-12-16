@@ -6,8 +6,9 @@
 For every (kind, server, level) measured in both: the new median next to the old median and the old range (min to
 max of its repeats), for container energy, laptop energy and requests per second. A value is "same" when the new
 median lies inside the old range, or within --tolerance percent of the old median; otherwise "DIFFERENT".
-Also: the software of both (framework, kernel, Docker, Scaphandre, BIOS, microcode, firewall, docker-proxy) and the servers whose image changed in between,
-from each folder's metadata.json. Writes markdown (to --out, else to the screen). Only the standard library and
+Also: the software of both (framework, kernel, Docker, Scaphandre, BIOS, microcode, firewall, docker-proxy), the servers
+whose image changed in between, and every difference in the recorded machine state (settings such as battery charging,
+and from 16 Dec 2026 the full machine picture: USB devices, power caps, screens ...), from each folder's metadata.json. Writes markdown (to --out, else to the screen). Only the standard library and
 csv_columns (old column names read under their current names).
 """
 import argparse
@@ -20,6 +21,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import csv_columns  # noqa: E402
+import machine_snapshot  # noqa: E402
 
 METRICS = ["Container Energy (J)", "Host Energy (J)", "Requests/s"]
 KINDS = ("static", "dynamic")
@@ -62,6 +64,35 @@ def metadata(folder):
         return {}
 
 
+def machine_record(meta):
+    """What a measurement recorded about the machine: the machine settings it applied, the state at its start and
+    (from 16 Dec 2026) the full picture by category. Volatile facts (temperatures, free memory ...) are left out."""
+    settings = {k: v for k, v in meta.get("settings", {}).items()
+                if k.startswith(("env_", "ready_")) or k in ("machine", "on_battery", "settle_s", "resting_measure_s")}
+    return {"settings": settings, "state": meta.get("machine_state_start", {}),
+            "snapshot": meta.get("machine_snapshot_start", {}), "setup": meta.get("measurement_setup", {})}
+
+
+def machine_section(m_old, m_new):
+    """Markdown lines: where the two machines differed when the measurements started."""
+    lines = ["## Machine state", ""]
+    t_old, t_new = m_old.get("settings", {}).get("resting_temp_c"), m_new.get("settings", {}).get("resting_temp_c")
+    if t_old or t_new:
+        lines += [f"Resting CPU temperature: old {t_old or '?'} °C, new {t_new or '?'} °C.", ""]
+    if not m_old.get("machine_snapshot_start") or not m_new.get("machine_snapshot_start"):
+        lines += ["(The full machine picture is recorded from 16 Dec 2026; for older measurements only the machine "
+                  "settings and the start state are compared.)", ""]
+    diffs = [d for d in machine_snapshot.changes(machine_record(m_old), machine_record(m_new))
+             if not d["what"].startswith("snapshot.") or (m_old.get("machine_snapshot_start")
+                                                          and m_new.get("machine_snapshot_start"))]
+    if not diffs:
+        return lines + ["No difference in the recorded machine state.", ""]
+    lines += ["| what | old | new |", "|---|---|---|"]
+    lines += [f"| {d['what']} | {d['then'] if d['then'] is not None else '–'} | "
+              f"{d['now'] if d['now'] is not None else '–'} |" for d in diffs]
+    return lines + [""]
+
+
 def verdict(old, new, tolerance):
     """("same"|"DIFFERENT", new median, old median, old min, old max, percent difference) or None."""
     if not old or not new:
@@ -85,6 +116,7 @@ def compare(old_dir, new_dir, tolerance=5.0):
     i_old, i_new = m_old.get("images", {}), m_new.get("images", {})
     rebuilt = sorted(s for s in i_new if s in i_old and i_old[s] != i_new[s])
     lines += ["", "Servers whose image changed since the old measurement: " + (", ".join(rebuilt) or "none"), ""]
+    lines += machine_section(m_old, m_new)
 
     both = sorted(set(old) & set(new))
     counts = {m: [0, 0] for m in METRICS}

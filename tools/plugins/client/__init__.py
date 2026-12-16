@@ -13,6 +13,11 @@ class Client:
     name = ""                 # as written in configs: "local"
     local = True              # False: the tool runs on another machine, so its CPU and energy are not measured here
 
+    @classmethod
+    def snapshot(cls, settings):
+        """The machine picture (tools/machine_snapshot.py) of the client machine, or None when it is this machine."""
+        return None
+
     def start(self, cmd, env, stdout, stderr, stdin_text=None):
         """Start the tool; stdout and stderr are open files (or subprocess.DEVNULL)."""
         raise NotImplementedError

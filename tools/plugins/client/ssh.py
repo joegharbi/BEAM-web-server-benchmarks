@@ -113,6 +113,24 @@ class Plugin(Client):
             return [("fail", f"no SSH login to {target} without a password: {why}", "ssh-copy-id " + target)]
         return [("ok", f"SSH login to {target} works; Python 3 there ({r.stdout.strip()})", "")]
 
+    @classmethod
+    def snapshot(cls, settings):
+        """The client machine's picture: tools/machine_snapshot.py sent over SSH and run there (nothing is installed)."""
+        import json
+        import subprocess
+        target = (settings.get("CLIENT") or "").removeprefix("ssh:")
+        if not target:
+            return None
+        with open(os.path.join(ROOT, "tools", "machine_snapshot.py"), encoding="utf-8") as fh:
+            code = fh.read()
+        cmd = ssh_command(target, settings.get("SSH_KEY") or None)
+        cmd[1:1] = ["-o", "ConnectTimeout=8"]
+        try:
+            r = subprocess.run(cmd + ["python3", "-"], input=code, capture_output=True, text=True, timeout=30)
+            return json.loads(r.stdout) if r.returncode == 0 else {"error": (r.stderr.strip() or "no answer")[-300:]}
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            return {"error": str(e)}
+
     def __init__(self, target, run_dir, key=None, remote_root=None, remote_python="python3"):
         self.target = target                              # user@host
         self.run_dir = run_dir                            # where the run's files go on this machine

@@ -131,14 +131,7 @@ def server_checks(cfg, docker_ok):
 
 
 def chosen_plugins(cfg):
-    """[(kind, name, why)] of the plugins these settings use, in the order of a run."""
-    out = [("deploy", d, "DEPLOY") for d in cfg["DEPLOY"].split()]
-    client = cfg["CLIENT"].split(":", 1)[0]
-    out.append(("client", client, "CLIENT"))
-    if client == "local" and any(k in ("static", "dynamic") for k in cfg["MEASURE"].split()):
-        out.append(("loadgen", cfg["LOAD_TOOL"], "LOAD_TOOL"))
-    out += [("meter", m, "METERS") for m in cfg["METERS"].split()]
-    return out
+    return plugins.chosen(cfg)
 
 
 def other_meters(cfg):

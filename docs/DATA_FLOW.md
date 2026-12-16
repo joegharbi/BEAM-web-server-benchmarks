@@ -9,7 +9,7 @@ file named here is in this repository; nothing in this guide is a plan, it descr
   A  PREPARE        scripts/run_benchmarks.sh ── tools/bench_config.py        (read and check the config)
         │                                     ── tools/prepare_environment.py (machine settings, restored at the end)
         │                                     ── tools/readiness.py baseline  (how calm is the machine at rest)
-        │                                     ── tools/run_metadata.py start  (metadata.json: versions, machine, settings)
+        │                                     ── tools/run_metadata.py start  (metadata.json: versions, machine picture, settings)
         │
   B  MEASURE        for every repeat, for every server and load (shuffled):
      (one run)        tools/readiness.py wait            wait until the machine is calm again
